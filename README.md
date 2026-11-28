@@ -24,11 +24,33 @@ OpHunter uses the official esports data from GRID provided for the hackathon ([c
 
 ## Run
 
-Setup and run instructions will be added as the implementation lands.
+Run instructions will be added as the implementation lands.
+
+## Development
+
+Requirements: [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 for you) and a local clone of the GRID data next to this folder.
+
+```bash
+uv sync                                    # create .venv with Python 3.14 and the dev tools
+git config core.hooksPath scripts/hooks    # enable the hook that blocks GRID data in commits
+```
+
+Checks to run before calling a change done:
+
+```bash
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+uv run pytest
+```
+
+Tests never use real GRID data: they build small invented feeds with the same format. Write anything derived from the data to an ignored folder such as `cache/`. To check every tracked file (for example before making the repository public), run `python3 scripts/check_no_grid_data.py --all`.
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
 
 ## Built with JetBrains
 
-Details on the JetBrains tools used and what each one did will be documented here.
+Details on the JetBrains tools used and what each one did will be documented here. The running log of how AI tools were used is in [AI_SHOWCASE.md](AI_SHOWCASE.md).
 
 ## License
 

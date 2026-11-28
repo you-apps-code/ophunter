@@ -1,0 +1,33 @@
+# AI Showcase
+
+> Draft, updated as the project is built. Entry for the "Best AI-Powered Workflow Story" bonus prize of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026.
+
+## Tools
+
+| Tool | Role in OpHunter |
+|---|---|
+| PyCharm (JetBrains IDE) | Main IDE. To be confirmed once the JetBrains licenses are active. |
+| JetBrains Air | Agentic tasks. Which agent runs in Air (Junie or another) is still to be decided. |
+| Junie | Planned for scoped, reviewable tasks. |
+| Claude Code | Research, data exploration and project setup. |
+
+## Workflow
+
+How the work is split between the developer and the AI tools, and how the results are checked. To be filled in as the workflow settles.
+
+## Key decisions
+
+- **Data safety first.** The GRID data is licensed only for the hackathon. Before writing any feature, the AI set up a pre-commit hook (`scripts/check_no_grid_data.py`) that blocks data files, large JSON/CSV files and files containing real GRID series IDs, and tests that only use invented feeds.
+- **Typed from day one.** mypy in strict mode, so GRID's untyped JSON is loaded into typed models instead of being passed around as dictionaries.
+
+## Log
+
+### 2026-11-28: research and foundations (Claude Code)
+
+- Read the hackathon rules, the category brief and the GRID data documentation, and summarised what matters for an Operator profiler: data format, caveats (invalid series, 1 Hz positions in VCT Americas 2025) and the data license.
+- Compared JetBrains Air, Junie and the JetBrains AI plans against official documentation to plan how JetBrains tools will be used.
+- Set up the repository: `main` and `develop` branches, the GRID data cloned outside the project, Python 3.14 with uv, Ruff, mypy (strict) and pytest, and the pre-commit data guard with its tests.
+
+## What AI accelerated
+
+To be filled in at the end, with concrete examples and time saved.
