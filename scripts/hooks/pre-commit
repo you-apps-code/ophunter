@@ -1,0 +1,4 @@
+#!/bin/sh
+# Block commits that would add GRID hackathon data. Enable once per clone with:
+#   git config core.hooksPath scripts/hooks
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check_no_grid_data.py"
