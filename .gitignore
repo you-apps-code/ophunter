@@ -1,0 +1,61 @@
+# --- Private workflow (never public) ---
+.workspace/
+.claude/settings.local.json
+CLAUDE.local.md
+
+# --- GRID hackathon data: licensed, must never be committed ---
+stl-hackathon-2026-grid-starter/
+*.zst
+*.jsonl
+# Extracts, caches and databases built from the data
+*.parquet
+*.sqlite
+*.sqlite3
+*.duckdb
+*.duckdb.wal
+data/
+cache/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+
+# --- JetBrains: share project config, keep personal files out ---
+# The global gitignore of this machine ignores .idea; re-include it for this
+# project, because the hackathon encourages committing it as evidence.
+!.idea/
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/dictionaries/
+.idea/shelf/
+.idea/httpRequests/
+.idea/dataSources.local.xml
+.idea/dataSources/
+.idea/sqldialects.xml
+*.iws
+out/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# --- Node / web ---
+node_modules/
+.vite/
+.next/
+coverage/
+
+# --- OS ---
+.DS_Store
+Thumbs.db
