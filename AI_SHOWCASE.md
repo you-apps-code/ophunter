@@ -28,6 +28,13 @@ How the work is split between the developer and the AI tools, and how the result
 - Compared JetBrains Air, Junie and the JetBrains AI plans against official documentation to plan how JetBrains tools will be used.
 - Set up the repository: `main` and `develop` branches, the GRID data cloned outside the project, Python 3.14 with uv, Ruff, mypy (strict) and pytest, and the pre-commit data guard with its tests.
 
+### 2026-11-28: checking the GRID data (Claude Code)
+
+- Profiled the event feed on three sample series, reading field names only, and then scanned the 856 valid VALORANT series in parallel, keeping only aggregate counts.
+- Learned what the data can and cannot answer for an Operator profiler: the Operator shows up in inventories and in kill and damage events by weapon, there are no purchase or weapon hand-off events, and every event carries the positions of all ten players, refreshed about once per second.
+- Confirmed the sample is large enough: the defending team has an Operator in 23% of defensive rounds, and 73 teams have at least 40 such rounds.
+- Caught an early mistake: the ID inside a kill's actor state is not the map ID. Operator kills came out as zero until the join was fixed.
+
 ## What AI accelerated
 
 To be filled in at the end, with concrete examples and time saved.
