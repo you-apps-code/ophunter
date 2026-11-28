@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import random
 import sys
 from collections.abc import Sequence
 from itertools import islice
@@ -22,7 +23,8 @@ from ophunter.maps import (
 )
 from ophunter.png import read_alpha
 from ophunter.rounds import Round, round_to_dict
-from ophunter.store import build_map, load_rounds, series_cache_path
+from ophunter.store import build_map, iter_cached_rounds, load_rounds, series_cache_path
+from ophunter.zones import MapGeometry, position_at, presence
 
 DEFAULT_CHECK_SERIES = 5
 MAX_CHECK_POSITIONS = 200_000
@@ -161,6 +163,61 @@ def rounds(settings: Settings, map_name: str, series_id: str, as_json: bool) -> 
     return 0
 
 
+def audit(settings: Settings, map_name: str, count: int, seed: int) -> int:
+    """Sample defensive Operator rounds and draw where the carrier opens (0-20 s) for review."""
+    calibration = load_calibration(_calibration_path(settings, map_name))
+    geometry = MapGeometry(calibration)
+    candidates = []
+    for r in iter_cached_rounds(settings.cache_dir, map_name):
+        defender = r.team("defender")
+        carriers = operator_carriers(r, defender.team_id) if defender else ()
+        if carriers:
+            candidates.append((r, carriers[0]))
+    picked = random.Random(seed).sample(candidates, min(count, len(candidates)))
+    minimap = _minimap_path(settings, map_name)
+    size = read_alpha(minimap).width
+    image = base64.b64encode(minimap.read_bytes()).decode()
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}">',
+        '<rect width="100%" height="100%" fill="#111"/>',
+        f'<image href="data:image/png;base64,{image}" width="{size}" height="{size}"/>',
+    ]
+    print(f"{'#':>2}  {'series':<8} {'rnd':>3}  {'carrier':<22} {'zone (0-20 s)':<16} pos   secs")
+    for index, (r, carrier) in enumerate(picked, 1):
+        opening = next(
+            (p for p in presence(r, carrier.player_id, geometry) if p.phase == "0-20s"), None
+        )
+        if opening is None:
+            continue
+        point = None
+        for t in (x / 2 for x in range(40)):
+            spot = position_at(r, carrier.player_id, t)
+            if spot and geometry.zone(*spot) == opening.zone:
+                point = spot
+                break
+        label = "out" if opening.outside_site else "site"
+        who = f"{carrier.name} ({carrier.agent})"
+        secs = f"{opening.zone_seconds:>4.0f}/{opening.alive_seconds:.0f}"
+        print(
+            f"{index:>2}  {r.series_id:<8} {r.number:>3}  {who:<22} "
+            f"{opening.zone:<16} {label:<5} {secs}"
+        )
+        if point:
+            u, v = calibration.to_pixel(*point, size)
+            colour = "#ff9f0a" if opening.outside_site else "#64d2ff"
+            svg.append(f'<circle cx="{u}" cy="{v}" r="7" fill="{colour}" stroke="#000"/>')
+            svg.append(
+                f'<text x="{u + 9}" y="{v + 5}" font-size="15" font-family="Helvetica" '
+                f'fill="{colour}" stroke="#000" stroke-width="0.5">{index} {opening.zone}</text>'
+            )
+    svg.append("</svg>")
+    out = settings.checks_dir / f"{map_name}-audit.svg"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(svg), encoding="utf-8")
+    print(f"{len(candidates)} defensive Operator rounds; audit image: {out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ophunter", description="Operator scouting for coaches.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -180,6 +237,10 @@ def build_parser() -> argparse.ArgumentParser:
     rounds_cmd.add_argument("--map", required=True)
     rounds_cmd.add_argument("--series", required=True)
     rounds_cmd.add_argument("--json", action="store_true", help="machine-readable output")
+    audit_cmd = commands.add_parser("audit", help="draw sampled Operator openings for review")
+    audit_cmd.add_argument("--map", required=True)
+    audit_cmd.add_argument("--rounds", type=int, default=20)
+    audit_cmd.add_argument("--seed", type=int, default=1)
     return parser
 
 
@@ -194,6 +255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return build(settings, args.map, args.limit, args.workers)
     if args.command == "rounds":
         return rounds(settings, args.map, args.series, args.json)
+    if args.command == "audit":
+        return audit(settings, args.map, args.rounds, args.seed)
     return 2
 
 

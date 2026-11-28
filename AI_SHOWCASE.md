@@ -47,6 +47,12 @@ How the work is split between the developer and the AI tools, and how the result
 - Validated it against the official scores instead of trusting it: at first 323 of 330 Lotus maps matched. The AI traced the rest to two quirks of the feed, rounds that are undone and replayed (events prefixed with `!`) and "ghost" rounds with no winner, and fixed both. Now all 330 match.
 - Because of the ghost rounds, "round 13" is not always the second-half pistol, so pistols are detected from the side switch. The economy cut-offs (eco, force, full) come from the real distribution of team equipment value, not from guesses.
 
+### 2026-11-29: zones and a manual audit (Claude Code)
+
+- Zones come from the named callouts of each map: a position belongs to the nearest one, and a phase belongs to the zone where the player spends most of it, weighted by time.
+- The first rule for "forward or back" worked position by position, and the audit caught the flaw: the same zone came out forward in one round and back in another. A coach could not read that in ten seconds, so forward became a property of the zone, with per-map overrides for a coach to correct.
+- `ophunter audit` draws twenty sampled Operator openings on the minimap for a human to check. It also surfaced the open question that only a real coach can settle: whether an Operator at the mouth of a corridor, right next to the site, counts as forward. The answer was to stop calling it "forward": the product now says "outside the site" or "on site or behind", which is exactly what is measured.
+
 ## What AI accelerated
 
 To be filled in at the end, with concrete examples and time saved.
