@@ -8,6 +8,9 @@ license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = []
 
+[project.scripts]
+ophunter = "ophunter.cli:main"
+
 [build-system]
 requires = ["uv_build>=0.9.28,<0.10.0"]
 build-backend = "uv_build"
@@ -23,11 +26,11 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
 strict = true
 python_version = "3.14"
 files = ["src", "tests", "scripts"]
-mypy_path = "scripts"
+mypy_path = ["scripts", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["scripts"]
+pythonpath = ["scripts", "tests"]
 addopts = ["-ra", "--strict-markers"]
 
 [dependency-groups]

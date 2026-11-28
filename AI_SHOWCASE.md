@@ -35,6 +35,12 @@ How the work is split between the developer and the AI tools, and how the result
 - Confirmed the sample is large enough: the defending team has an Operator in 23% of defensive rounds, and 73 teams have at least 40 such rounds.
 - Caught an early mistake: the ID inside a kill's actor state is not the map ID. Operator kills came out as zero until the join was fixed.
 
+### 2026-11-28: minimap calibration (Claude Code)
+
+- The riskiest part of 2025's scouting projects was placing game coordinates on the minimap. Before writing any UI, a throwaway script drew each map from the players' own positions in the data, which gave an objective way to check any calibration.
+- With the official minimaps (used under Riot's fan policy, never committed), the AI wrote `ophunter maps fetch` and `ophunter maps check`: the check projects real positions onto the minimap and counts how many land on drawn pixels. Lotus scored 100% of 75,934 positions on the first try.
+- A small PNG reader in the standard library keeps the core free of dependencies; the tests build tiny PNGs and GRID-shaped feeds by hand, so no real data enters the repository.
+
 ## What AI accelerated
 
 To be filled in at the end, with concrete examples and time saved.
