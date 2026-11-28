@@ -5,6 +5,7 @@ CLAUDE.local.md
 
 # --- GRID hackathon data: licensed, must never be committed ---
 stl-hackathon-2026-grid-starter/
+ophunter-stl-hackathon-2026-grid-starter/
 *.zst
 *.jsonl
 # Extracts, caches and databases built from the data

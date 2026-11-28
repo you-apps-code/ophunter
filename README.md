@@ -20,7 +20,7 @@ It is a preparation tool used before a match. It does not run during live games.
 
 OpHunter uses the official esports data from GRID provided for the hackathon ([cloud9esports/stl-hackathon-2026-grid-starter](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter)).
 
-**The data is not included in this repository and must never be committed.** It is licensed only for building and judging hackathon projects. Clone it next to this project and point `STL_DATA_DIR` to it (see `.env.example`).
+**The data is not included in this repository and must never be committed.** It is licensed only for building and judging hackathon projects. Clone it next to this project as `ophunter-stl-hackathon-2026-grid-starter` (so both folders sort together) and point `STL_DATA_DIR` to it (see `.env.example`).
 
 ## Run
 
