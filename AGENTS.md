@@ -16,7 +16,7 @@ OpHunter is a pre-match scouting tool for VALORANT coaches. It profiles how an o
 - Only the Operator is profiled. Other snipers (Marshal, Outlaw) and Chamber's Tour de Force are out of scope.
 - Report positions, not view angles: GRID gives player positions, and view direction only when an ability is cast.
 - Show the sample behind every pattern (rounds and matches) and say when the sample is too small.
-- Do not use Riot, Cloud9 or GRID logos or artwork. Use original visuals.
+- Do not use Riot, Cloud9 or GRID logos or trademarks, and no Riot artwork other than the official VALORANT minimaps. Minimaps are used under Riot Games' "Legal Jibber Jabber" fan policy: keep the project free and non-commercial, show the fan-project notice (see README), and never commit the minimap images (fetch them into an ignored folder).
 - No real secrets in the repository. Document variables in `.env.example`.
 - If a data-processing tool offers to exclude inputs from training or retention, enable it.
 

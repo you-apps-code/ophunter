@@ -56,4 +56,6 @@ Details on the JetBrains tools used and what each one did will be documented her
 
 [MIT](LICENSE). The license covers this project's code only, not the GRID data.
 
-VALORANT is a trademark of Riot Games, Inc. This project is not endorsed by Riot Games, Cloud9 or GRID.
+OpHunter was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.
+
+OpHunter isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. This project is not endorsed by Cloud9 or GRID either.
