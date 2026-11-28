@@ -5,6 +5,7 @@ import json
 from collections.abc import Iterator
 from compression import zstd
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ class GameRef:
     game_id: str
     map_name: str
     valid: bool
+    patch: str = ""
+    started_at: str = ""
 
 
 def feed_path(data_dir: Path, series_id: str) -> Path:
@@ -29,7 +32,14 @@ def read_games(data_dir: Path) -> list[GameRef]:
     """VALORANT maps listed in ``meta/games.csv``."""
     with (data_dir / "meta" / "games.csv").open(newline="", encoding="utf-8") as handle:
         return [
-            GameRef(row["series_id"], row["game_id"], row["map"], row["session_valid"] == "True")
+            GameRef(
+                series_id=row["series_id"],
+                game_id=row["game_id"],
+                map_name=row["map"],
+                valid=row["session_valid"] == "True",
+                patch=row.get("patch") or "",
+                started_at=row.get("started_at") or "",
+            )
             for row in csv.DictReader(handle)
             if row["title"] == "val"
         ]
@@ -43,6 +53,11 @@ def iter_envelopes(path: Path) -> Iterator[JsonObject]:
             yield envelope
 
 
+def timestamp(value: str) -> float:
+    """GRID ``occurredAt`` (ISO 8601, UTC) to seconds since the epoch."""
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
 def current_game(event: JsonObject) -> JsonObject | None:
     """The game (map) an event belongs to: the last game in its series state."""
     games = (event.get("seriesState") or {}).get("games") or []
@@ -50,7 +65,7 @@ def current_game(event: JsonObject) -> JsonObject | None:
 
 
 def iter_positions(path: Path, game_ids: set[str]) -> Iterator[tuple[float, float]]:
-    """Positions of every living player at every event of the given games."""
+    """Positions of every player at every event of the given games (for map calibration)."""
     for envelope in iter_envelopes(path):
         for event in envelope["events"]:
             game = current_game(event)

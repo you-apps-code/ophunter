@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ophunter import minimap_api
 from ophunter.config import Settings, load_settings
+from ophunter.economy import operator_carriers, operator_origin, round_type
 from ophunter.grid_feed import feed_path, iter_positions, read_games
 from ophunter.maps import (
     MIN_ON_MAP_SHARE,
@@ -20,6 +21,8 @@ from ophunter.maps import (
     save_calibration,
 )
 from ophunter.png import read_alpha
+from ophunter.rounds import Round, round_to_dict
+from ophunter.store import build_map, load_rounds, series_cache_path
 
 DEFAULT_CHECK_SERIES = 5
 MAX_CHECK_POSITIONS = 200_000
@@ -111,6 +114,53 @@ def maps_check(settings: Settings, map_name: str, series: int, as_json: bool) ->
     return 0 if passed else 1
 
 
+def build(settings: Settings, map_name: str, limit: int | None, workers: int | None) -> int:
+    games = [g for g in read_games(settings.data_dir) if g.map_name == map_name and g.valid]
+    if limit is not None:
+        keep = sorted({g.series_id for g in games})[:limit]
+        games = [g for g in games if g.series_id in keep]
+    series = total = 0
+    for _series_id, count in build_map(settings.data_dir, settings.cache_dir, games, workers):
+        series += 1
+        total += count
+    print(f"{map_name}: {total} rounds from {series} series cached in {settings.cache_dir}")
+    return 0
+
+
+def _round_line(r: Round) -> str:
+    defender, attacker = r.team("defender"), r.team("attacker")
+    names = {p.player_id: p.name for p in r.players}
+    ops = []
+    for team in (defender, attacker):
+        if team is None:
+            continue
+        for p in operator_carriers(r, team.team_id):
+            ops.append(f"{team.side[:3]}:{p.name}({p.agent},{operator_origin(p)})")
+    first = r.first_kill
+    fk = f"{names.get(first.killer_id, '?')} {first.weapon} {first.t:.0f}s" if first else "-"
+    plant = f"{r.plant_t:.0f}s" if r.plant_t is not None else "-"
+    winner = next((t.side for t in r.teams if t.team_id == r.winner_team_id), "?")
+    def_type = round_type(r, defender.team_id) if defender else "?"
+    return (
+        f"{r.number:>3}  def {defender.name if defender else '?':<22} {def_type:<6} "
+        f"op [{', '.join(ops) or '-'}]  1st {fk}  plant {plant}  won {winner}"
+    )
+
+
+def rounds(settings: Settings, map_name: str, series_id: str, as_json: bool) -> int:
+    path = series_cache_path(settings.cache_dir, map_name, series_id)
+    if not path.is_file():
+        print(f"No cached rounds for series {series_id} on {map_name}: run 'ophunter build' first")
+        return 1
+    loaded = load_rounds(path)
+    if as_json:
+        print(json.dumps([round_to_dict(r) for r in loaded]))
+        return 0
+    for r in loaded:
+        print(_round_line(r))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ophunter", description="Operator scouting for coaches.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -122,6 +172,14 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--map", required=True, help="GRID map name, for example lotus")
     check.add_argument("--series", type=int, default=DEFAULT_CHECK_SERIES)
     check.add_argument("--json", action="store_true", help="machine-readable output")
+    build_cmd = commands.add_parser("build", help="parse the GRID feeds of a map into the cache")
+    build_cmd.add_argument("--map", required=True, help="GRID map name, for example lotus")
+    build_cmd.add_argument("--limit", type=int, help="only the first N series (for quick runs)")
+    build_cmd.add_argument("--workers", type=int, help="parallel processes")
+    rounds_cmd = commands.add_parser("rounds", help="rounds of one series, from the cache")
+    rounds_cmd.add_argument("--map", required=True)
+    rounds_cmd.add_argument("--series", required=True)
+    rounds_cmd.add_argument("--json", action="store_true", help="machine-readable output")
     return parser
 
 
@@ -132,6 +190,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return maps_fetch(settings, args.map)
     if args.command == "maps" and args.maps_command == "check":
         return maps_check(settings, args.map, args.series, args.json)
+    if args.command == "build":
+        return build(settings, args.map, args.limit, args.workers)
+    if args.command == "rounds":
+        return rounds(settings, args.map, args.series, args.json)
     return 2
 
 
