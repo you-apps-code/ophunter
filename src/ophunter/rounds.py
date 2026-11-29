@@ -98,6 +98,7 @@ class Round:
     tracks: tuple[Track, ...]
     pistol: bool = False
     """First round of the map or first round after the sides switch (not in overtime)."""
+    planter_id: str | None = None
 
     def team(self, side: str) -> TeamRound | None:
         return next((t for t in self.teams if t.side == side), None)
@@ -143,6 +144,7 @@ class _Builder:
     team_of: dict[str, str] = field(default_factory=dict)
     winner: str | None = None
     plant_t: float | None = None
+    planter_id: str | None = None
     ended_t: float | None = None
     kills: list[Kill] = field(default_factory=list)
     hits: list[Hit] = field(default_factory=list)
@@ -189,6 +191,7 @@ class _Builder:
             operator_hits=tuple(self.hits),
             abilities=tuple(self.abilities),
             tracks=tuple(Track(pid, tuple(s)) for pid, s in self.samples.items()),
+            planter_id=self.planter_id,
         )
 
 
@@ -253,6 +256,7 @@ def _on_event(builder: _Builder, event: JsonObject, game: JsonObject, t: float) 
         )
     elif kind == "player-completed-plantBomb" and builder.plant_t is None:
         builder.plant_t = builder.rel(t)
+        builder.planter_id = str(actor["id"]) if actor.get("id") else None
     elif kind == "team-won-round":
         builder.winner = str(actor.get("id"))
     _record_positions(builder, game, t)
@@ -390,6 +394,7 @@ def round_from_dict(d: dict[str, Any]) -> Round:
             for tr in d["tracks"]
         ),
         pistol=bool(d.get("pistol", False)),
+        planter_id=d.get("planter_id"),
     )
 
 

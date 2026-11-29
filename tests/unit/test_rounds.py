@@ -60,7 +60,7 @@ def test_first_kill_weapon_and_times_since_action_start(tmp_path: Path) -> None:
     assert (first.killer_id, first.victim_id, first.weapon) == ("d1", "a2", "operator")
     assert first.t == pytest.approx(5)
     assert first.killer_at == (500.0, 600.0)
-    assert r.plant_t == pytest.approx(30)
+    assert r.plant_t == pytest.approx(30) and r.planter_id == "a3"
     assert r.duration == pytest.approx(55)
 
 

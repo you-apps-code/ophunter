@@ -46,6 +46,7 @@ from ophunter.profile import (
     roster_from_rounds,
     team_names,
 )
+from ophunter.replay import build_replay, replay_lines, replay_svg, replay_to_dict
 from ophunter.rounds import Round, round_to_dict
 from ophunter.store import build_map, iter_cached_rounds, load_rounds, series_cache_path
 from ophunter.zones import MapGeometry, position_at, presence
@@ -339,6 +340,49 @@ def evidence(settings: Settings, args: argparse.Namespace) -> int:
     )
     for row, matches in evidence_rows(result, found):
         print(_evidence_line(row, matches))
+    print(f"Replay a round: ophunter replay --map {args.map} --series SERIES --round RND")
+    return 0
+
+
+def replay(
+    settings: Settings,
+    map_name: str,
+    series_id: str,
+    number: int,
+    game_id: str | None,
+    as_json: bool,
+) -> int:
+    """One round: its timeline as text plus a picture, or the full replay as JSON."""
+    path = series_cache_path(settings.cache_dir, map_name, series_id)
+    if not path.is_file():
+        print(f"No cached rounds for series {series_id} on {map_name}: run 'ophunter build' first")
+        return 1
+    found = [
+        r
+        for r in load_rounds(path)
+        if r.number == number and (game_id is None or r.game_id == game_id)
+    ]
+    if not found:
+        print(f"Series {series_id} has no round {number} on {map_name}.")
+        return 1
+    if len(found) > 1:
+        print(f"Series {series_id} played {map_name} more than once; pick one with --game:")
+        for r in found:
+            print(f"  {r.game_id}")
+        return 1
+    geometry = MapGeometry(load_calibration(_calibration_path(settings, map_name)))
+    result = build_replay(found[0], geometry)
+    if as_json:
+        print(json.dumps(replay_to_dict(result)))
+        return 0
+    print("\n".join(replay_lines(result)))
+    minimap = _minimap_path(settings, map_name)
+    out = settings.checks_dir / f"replay-{map_name}-{series_id}-{number}.svg"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        replay_svg(result, minimap.read_bytes(), read_alpha(minimap).width), encoding="utf-8"
+    )
+    print(f"Picture: {out}")
     return 0
 
 
@@ -393,6 +437,12 @@ def build_parser() -> argparse.ArgumentParser:
     audit_cmd.add_argument("--map", required=True)
     audit_cmd.add_argument("--rounds", type=int, default=20)
     audit_cmd.add_argument("--seed", type=int, default=1)
+    replay_cmd = commands.add_parser("replay", help="2D replay of one round, from the cache")
+    replay_cmd.add_argument("--map", required=True)
+    replay_cmd.add_argument("--series", required=True)
+    replay_cmd.add_argument("--round", type=int, required=True, help="round number in the map")
+    replay_cmd.add_argument("--game", help="game ID, if the series played the map twice")
+    replay_cmd.add_argument("--json", action="store_true", help="the full replay for a player")
     profile_cmd = commands.add_parser("profile", help="Operator profile of a team on a map")
     profile_cmd.add_argument("--team", required=True, help="team name (current or former) or ID")
     profile_cmd.add_argument("--map", required=True)
@@ -416,6 +466,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return rounds(settings, args.map, args.series, args.json)
     if args.command == "audit":
         return audit(settings, args.map, args.rounds, args.seed)
+    if args.command == "replay":
+        return replay(settings, args.map, args.series, args.round, args.game, args.json)
     if args.command == "profile":
         return profile(settings, args)
     return 2
