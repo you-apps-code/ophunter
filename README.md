@@ -48,6 +48,20 @@ Tests never use real GRID data: they build small invented feeds with the same fo
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
 
+## Command line
+
+The core is a Python library with a command-line interface. Every query prints readable text, and `--json` where available.
+
+```bash
+uv run ophunter maps fetch --map lotus     # download the minimap and its calibration into cache/
+uv run ophunter maps check --map lotus     # share of real positions that land on the minimap
+uv run ophunter build --map lotus          # parse every series of the map into cache/ (minutes)
+uv run ophunter rounds --map lotus --series SERIES_ID [--json]
+uv run ophunter audit --map lotus          # draw sampled Operator openings for manual review
+```
+
+`cache/` holds data derived from GRID and the minimap images: it is ignored by git and must never be committed. Set `OPHUNTER_CACHE_DIR` to move it.
+
 ## Built with JetBrains
 
 Details on the JetBrains tools used and what each one did will be documented here. The running log of how AI tools were used is in [AI_SHOWCASE.md](AI_SHOWCASE.md).
