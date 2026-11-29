@@ -58,7 +58,10 @@ uv run ophunter maps check --map lotus     # share of real positions that land o
 uv run ophunter build --map lotus          # parse every series of the map into cache/ (minutes)
 uv run ophunter rounds --map lotus --series SERIES_ID [--json]
 uv run ophunter audit --map lotus          # draw sampled Operator openings for manual review
+uv run ophunter profile --team NAME_OR_ID --map lotus [--json]  # Operator profile on defense
 ```
+
+`profile` prints the reliability header (matches, dates, patches, roster, main carrier, sample level), where the Operator opens and whether it holds by round phase, what happens with the first kill and where the carrier dies, and the economy (presence by round type, continuity into the next round). Every figure is `count/total`; figures with a low sample are marked with `*`, and deductions are labelled as such. `--team` accepts a team ID or a current or former name.
 
 `cache/` holds data derived from GRID and the minimap images: it is ignored by git and must never be committed. Set `OPHUNTER_CACHE_DIR` to move it.
 

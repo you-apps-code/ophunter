@@ -5,6 +5,7 @@ from enum import StrEnum
 from ophunter.rounds import PlayerRound, Round
 
 OPERATOR_PRICE = 4700
+HEAVY_SHIELD_PRICE = 1000
 
 # Cut-offs on the team's equipment value after the buy (sum of five players), set from the
 # distribution on Lotus (2026-11-28, 6,851 rounds): few teams between 5,000 and 7,500, a wide

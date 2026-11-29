@@ -12,7 +12,7 @@ from pathlib import Path
 from ophunter import minimap_api
 from ophunter.config import Settings, load_settings
 from ophunter.economy import operator_carriers, operator_origin, round_type
-from ophunter.grid_feed import feed_path, iter_positions, read_games
+from ophunter.grid_feed import feed_path, iter_positions, read_games, read_team_names
 from ophunter.maps import (
     MIN_ON_MAP_SHARE,
     MapCalibration,
@@ -22,6 +22,14 @@ from ophunter.maps import (
     save_calibration,
 )
 from ophunter.png import read_alpha
+from ophunter.profile import (
+    TeamLookupError,
+    build_profile,
+    profile_lines,
+    profile_to_dict,
+    resolve_team,
+    team_names,
+)
 from ophunter.rounds import Round, round_to_dict
 from ophunter.store import build_map, iter_cached_rounds, load_rounds, series_cache_path
 from ophunter.zones import MapGeometry, position_at, presence
@@ -218,6 +226,35 @@ def audit(settings: Settings, map_name: str, count: int, seed: int) -> int:
     return 0
 
 
+def profile(settings: Settings, team: str, map_name: str, as_json: bool) -> int:
+    """Operator profile of one team on one map, on defense, from the cache."""
+    loaded = list(iter_cached_rounds(settings.cache_dir, map_name))
+    if not loaded:
+        print(f"No cached rounds for {map_name}: run 'ophunter build --map {map_name}' first")
+        return 1
+    names = team_names(loaded)
+    known = read_team_names(settings.data_dir)
+    for team_id in names:
+        names[team_id] |= known.get(team_id, set())
+    try:
+        team_id = resolve_team(team, names)
+    except TeamLookupError as error:
+        print(f"{error} on {map_name}.")
+        for candidate_id, candidate in error.candidates:
+            print(f"  {candidate_id:>6}  {candidate}")
+        return 1
+    geometry = MapGeometry(load_calibration(_calibration_path(settings, map_name)))
+    result = build_profile(loaded, team_id, geometry)
+    if result is None:
+        print(f"Team {team_id} has no defense rounds on {map_name}.")
+        return 1
+    if as_json:
+        print(json.dumps(profile_to_dict(result)))
+    else:
+        print("\n".join(profile_lines(result)))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ophunter", description="Operator scouting for coaches.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -241,6 +278,10 @@ def build_parser() -> argparse.ArgumentParser:
     audit_cmd.add_argument("--map", required=True)
     audit_cmd.add_argument("--rounds", type=int, default=20)
     audit_cmd.add_argument("--seed", type=int, default=1)
+    profile_cmd = commands.add_parser("profile", help="Operator profile of a team on a map")
+    profile_cmd.add_argument("--team", required=True, help="team name (current or former) or ID")
+    profile_cmd.add_argument("--map", required=True)
+    profile_cmd.add_argument("--json", action="store_true", help="machine-readable output")
     return parser
 
 
@@ -257,6 +298,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return rounds(settings, args.map, args.series, args.json)
     if args.command == "audit":
         return audit(settings, args.map, args.rounds, args.seed)
+    if args.command == "profile":
+        return profile(settings, args.team, args.map, args.json)
     return 2
 
 

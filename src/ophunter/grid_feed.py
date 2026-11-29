@@ -76,3 +76,18 @@ def iter_positions(path: Path, game_ids: set[str]) -> Iterator[tuple[float, floa
                     position = player.get("position")
                     if isinstance(position, dict) and player.get("alive", True):
                         yield float(position["x"]), float(position["y"])
+
+
+def read_team_names(data_dir: Path) -> dict[str, set[str]]:
+    """Current and former names of each VALORANT team, from ``meta/teams.csv`` (empty if absent)."""
+    path = data_dir / "meta" / "teams.csv"
+    if not path.is_file():
+        return {}
+    names: dict[str, set[str]] = {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            if row["title"] != "val":
+                continue
+            others = [n.strip() for n in (row.get("other_names") or "").split(";")]
+            names[row["team_id"]] = {row["name"], *(n for n in others if n)}
+    return names
