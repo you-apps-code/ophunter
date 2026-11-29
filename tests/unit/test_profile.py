@@ -10,11 +10,14 @@ from ophunter.cli import main
 from ophunter.grid_feed import feed_path
 from ophunter.maps import Callout, MapCalibration, save_calibration
 from ophunter.profile import (
+    CurrentRoster,
+    Filters,
     SampleLevel,
     TeamLookupError,
     build_profile,
     profile_lines,
     resolve_team,
+    roster_from_rounds,
     sample_level,
 )
 from ophunter.rounds import Kill, PlayerRound, Round, TeamRound, Track
@@ -230,3 +233,72 @@ def test_profile_command_end_to_end(
 
     assert main(["profile", "--team", "nobody", "--map", "testmap"]) == 1
     assert "No team matching" in capsys.readouterr().out
+
+    # Without rosters.csv the current roster falls back to the latest cached round.
+    assert main(["profile", "--team", "t-def", "--map", "testmap", "--roster", "current"]) == 0
+    assert "current roster (D1, D2, D3, D4, D5" in capsys.readouterr().out
+    assert main(["profile", "--team", "t-def", "--map", "testmap", "--patch", "12"]) == 1
+    assert "that pass the filters" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["profile", "--team", "t-def", "--map", "testmap", "--since", "2026-13-01"])
+
+
+DAY = 86_400.0
+
+
+def dated(r: Round, day: int, patch: str = "99.01") -> Round:
+    """The round moved to 2026-01-<day> on the given patch."""
+    return replace(r, action_started_at=1_767_225_600.0 + (day - 1) * DAY, patch=patch)
+
+
+def test_date_and_patch_filters() -> None:
+    rounds = [
+        dated(make_round(1), 1, "11.10"),
+        dated(make_round(2), 10, "12.01"),
+        dated(make_round(3), 20, "12.08"),
+    ]
+
+    def keep(f: Filters) -> list[int]:
+        return [r.number for r in rounds if f.keeps(r, "t-def")]
+
+    assert keep(Filters(since="2026-01-10")) == [2, 3]
+    assert keep(Filters(until="2026-01-10")) == [1, 2]
+    assert keep(Filters(patch="12")) == [2, 3]
+    assert keep(Filters(patch="12.08")) == [3]
+    assert keep(Filters(patch="1")) == []  # a prefix is a whole major version, not "1..."
+    assert not Filters().active and Filters(patch="12").active
+
+
+def test_current_roster_keeps_rounds_with_four_of_five() -> None:
+    stand_in = make_round(2)
+    swapped = tuple(
+        replace(p, player_id="sub") if p.player_id == "d5" else p for p in stand_in.players
+    )
+    two_out = tuple(
+        replace(p, player_id=f"x{p.player_id}") if p.player_id in ("d4", "d5") else p
+        for p in stand_in.players
+    )
+    rounds = [
+        make_round(1),
+        replace(stand_in, players=swapped),
+        replace(make_round(3), players=two_out),
+    ]
+    roster = CurrentRoster(tuple(DEF), tuple(DEF), "2026-01-01")
+    p = build_profile(rounds, "t-def", GEOMETRY, Filters(roster=roster))
+    assert p is not None
+    assert p.header.defense_rounds == 2 and p.header.filters.roster == roster
+    assert "current roster" in "\n".join(profile_lines(p))
+
+
+def test_filters_that_leave_nothing_return_none() -> None:
+    assert build_profile([make_round(1)], "t-def", GEOMETRY, Filters(patch="12")) is None
+
+
+def test_roster_from_rounds_uses_the_latest_round() -> None:
+    later = make_round(2)
+    renamed = tuple(
+        replace(p, player_id="new") if p.player_id == "d1" else p for p in later.players
+    )
+    roster = roster_from_rounds([make_round(1), replace(later, players=renamed)], "t-def")
+    assert roster is not None and "new" in roster.player_ids and "d1" not in roster.player_ids
+    assert roster_from_rounds([make_round(1)], "nobody") is None

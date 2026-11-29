@@ -6,13 +6,20 @@ import json
 import random
 import sys
 from collections.abc import Sequence
+from datetime import date
 from itertools import islice
 from pathlib import Path
 
 from ophunter import minimap_api
 from ophunter.config import Settings, load_settings
 from ophunter.economy import operator_carriers, operator_origin, round_type
-from ophunter.grid_feed import feed_path, iter_positions, read_games, read_team_names
+from ophunter.grid_feed import (
+    feed_path,
+    iter_positions,
+    read_games,
+    read_latest_roster,
+    read_team_names,
+)
 from ophunter.maps import (
     MIN_ON_MAP_SHARE,
     MapCalibration,
@@ -23,11 +30,14 @@ from ophunter.maps import (
 )
 from ophunter.png import read_alpha
 from ophunter.profile import (
+    CurrentRoster,
+    Filters,
     TeamLookupError,
     build_profile,
     profile_lines,
     profile_to_dict,
     resolve_team,
+    roster_from_rounds,
     team_names,
 )
 from ophunter.rounds import Round, round_to_dict
@@ -226,7 +236,28 @@ def audit(settings: Settings, map_name: str, count: int, seed: int) -> int:
     return 0
 
 
-def profile(settings: Settings, team: str, map_name: str, as_json: bool) -> int:
+def _current_roster(settings: Settings, rounds: list[Round], team_id: str) -> CurrentRoster | None:
+    """The team's latest map in the whole corpus; the latest cached round if meta is missing."""
+    latest = read_latest_roster(settings.data_dir, team_id)
+    if latest is None:
+        return roster_from_rounds(rounds, team_id)
+    return CurrentRoster(
+        tuple(latest.players),
+        tuple(latest.players.values()),
+        latest.started_at[:10],
+    )
+
+
+def profile(
+    settings: Settings,
+    team: str,
+    map_name: str,
+    as_json: bool,
+    since: str | None = None,
+    until: str | None = None,
+    patch: str | None = None,
+    roster: str = "all",
+) -> int:
     """Operator profile of one team on one map, on defense, from the cache."""
     loaded = list(iter_cached_rounds(settings.cache_dir, map_name))
     if not loaded:
@@ -243,16 +274,26 @@ def profile(settings: Settings, team: str, map_name: str, as_json: bool) -> int:
         for candidate_id, candidate in error.candidates:
             print(f"  {candidate_id:>6}  {candidate}")
         return 1
+    current = _current_roster(settings, loaded, team_id) if roster == "current" else None
+    filters = Filters(since, until, patch, current)
     geometry = MapGeometry(load_calibration(_calibration_path(settings, map_name)))
-    result = build_profile(loaded, team_id, geometry)
+    result = build_profile(loaded, team_id, geometry, filters)
     if result is None:
-        print(f"Team {team_id} has no defense rounds on {map_name}.")
+        extra = " that pass the filters" if filters.active else ""
+        print(f"Team {team_id} has no defense rounds on {map_name}{extra}.")
         return 1
     if as_json:
         print(json.dumps(profile_to_dict(result)))
     else:
         print("\n".join(profile_lines(result)))
     return 0
+
+
+def _iso_date(value: str) -> str:
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"not a YYYY-MM-DD date: {value}") from error
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -282,6 +323,15 @@ def build_parser() -> argparse.ArgumentParser:
     profile_cmd.add_argument("--team", required=True, help="team name (current or former) or ID")
     profile_cmd.add_argument("--map", required=True)
     profile_cmd.add_argument("--json", action="store_true", help="machine-readable output")
+    profile_cmd.add_argument("--since", type=_iso_date, help="first day, YYYY-MM-DD (inclusive)")
+    profile_cmd.add_argument("--until", type=_iso_date, help="last day, YYYY-MM-DD (inclusive)")
+    profile_cmd.add_argument("--patch", help="patch (12.08) or major version prefix (12)")
+    profile_cmd.add_argument(
+        "--roster",
+        choices=("current", "all"),
+        default="all",
+        help="current: rounds with at least 4 of the five players of the team's latest map",
+    )
     return parser
 
 
@@ -299,7 +349,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "audit":
         return audit(settings, args.map, args.rounds, args.seed)
     if args.command == "profile":
-        return profile(settings, args.team, args.map, args.json)
+        return profile(
+            settings,
+            args.team,
+            args.map,
+            args.json,
+            args.since,
+            args.until,
+            args.patch,
+            args.roster,
+        )
     return 2
 
 

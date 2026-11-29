@@ -91,3 +91,43 @@ def read_team_names(data_dir: Path) -> dict[str, set[str]]:
             others = [n.strip() for n in (row.get("other_names") or "").split(";")]
             names[row["team_id"]] = {row["name"], *(n for n in others if n)}
     return names
+
+
+@dataclass(frozen=True, slots=True)
+class LatestRoster:
+    """Players a team fielded in its latest valid map of the whole corpus."""
+
+    game_id: str
+    started_at: str
+    players: dict[str, str]
+    """Player ID -> name."""
+
+
+def read_latest_roster(data_dir: Path, team_id: str) -> LatestRoster | None:
+    """From ``meta/games.csv`` and ``meta/rosters.csv``; ``None`` if absent or unknown team."""
+    games_csv, rosters_csv = data_dir / "meta" / "games.csv", data_dir / "meta" / "rosters.csv"
+    if not games_csv.is_file() or not rosters_csv.is_file():
+        return None
+    with games_csv.open(newline="", encoding="utf-8") as handle:
+        played = [
+            row
+            for row in csv.DictReader(handle)
+            if row["title"] == "val"
+            and row["session_valid"] == "True"
+            and team_id in (row.get("team1_id"), row.get("team2_id"))
+        ]
+    if not played:
+        return None
+    latest = max(played, key=lambda row: row.get("started_at") or "")
+    with rosters_csv.open(newline="", encoding="utf-8") as handle:
+        players = {
+            row["player_id"]: row["player_name"]
+            for row in csv.DictReader(handle)
+            if row["title"] == "val"
+            and row["game_id"] == latest["game_id"]
+            and row["team_id"] == team_id
+            and row.get("participation_status", "active") == "active"
+        }
+    if not players:
+        return None
+    return LatestRoster(latest["game_id"], latest.get("started_at") or "", players)

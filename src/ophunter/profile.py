@@ -33,6 +33,8 @@ SIDE = "defender"
 OPENING_PHASE = "0-20s"
 TOP_ZONES = 3
 ROSTER_SIZE = 5
+CURRENT_ROSTER_MIN_PLAYERS = 4
+"""A round counts as the current roster if at least this many of its five players are in it."""
 
 # Sample levels (decided 2026-11-28): they never filter anything, they decide the warning.
 SOLID_MIN_ROUNDS, SOLID_MIN_MATCHES = 20, 5
@@ -91,6 +93,64 @@ class Carrier:
 
 
 @dataclass(frozen=True, slots=True)
+class CurrentRoster:
+    """The five players of the team's latest map, used by ``--roster current``."""
+
+    player_ids: tuple[str, ...]
+    names: tuple[str, ...]
+    as_of: str
+    """Date of the latest map those players come from."""
+    min_players: int = CURRENT_ROSTER_MIN_PLAYERS
+
+
+@dataclass(frozen=True, slots=True)
+class Filters:
+    """Which defense rounds enter the profile. Dates are ISO (``YYYY-MM-DD``), both inclusive."""
+
+    since: str | None = None
+    until: str | None = None
+    patch: str | None = None
+    """Exact patch (``12.08``) or prefix (``12`` takes every 12.x)."""
+    roster: CurrentRoster | None = None
+    """``None`` keeps every roster."""
+
+    @property
+    def active(self) -> bool:
+        return any(v is not None for v in (self.since, self.until, self.patch, self.roster))
+
+    def keeps(self, r: Round, team_id: str) -> bool:
+        day = _date(r.action_started_at)
+        if self.since is not None and day < self.since:
+            return False
+        if self.until is not None and day > self.until:
+            return False
+        if self.patch is not None and not (
+            r.patch == self.patch or r.patch.startswith(f"{self.patch}.")
+        ):
+            return False
+        if self.roster is not None:
+            current = set(self.roster.player_ids)
+            playing = sum(p.player_id in current for p in r.players_of(team_id))
+            if playing < self.roster.min_players:
+                return False
+        return True
+
+
+def roster_from_rounds(rounds: Iterable[Round], team_id: str) -> CurrentRoster | None:
+    """Fallback current roster: the team's players in its latest round among ``rounds``."""
+    mine = [r for r in rounds if any(t.team_id == team_id for t in r.teams)]
+    if not mine:
+        return None
+    latest = max(mine, key=lambda r: (r.action_started_at, r.number))
+    players = latest.players_of(team_id)
+    return CurrentRoster(
+        tuple(p.player_id for p in players),
+        tuple(p.name for p in players),
+        _date(latest.action_started_at),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Header:
     team_id: str
     team_name: str
@@ -109,6 +169,7 @@ class Header:
     """Players by defense rounds played."""
     main_carrier: Carrier | None
     warnings: tuple[str, ...]
+    filters: Filters = Filters()
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +269,7 @@ def _header(
     defense: Sequence[Round],
     op_rounds: Sequence[Round],
     carriers: dict[tuple[str, int], PlayerRound],
+    filters: Filters,
 ) -> Header:
     latest = max(defense, key=lambda r: r.action_started_at)
     team = latest.team(SIDE)
@@ -245,6 +307,7 @@ def _header(
         ),
         main_carrier=main,
         warnings=tuple(_warnings(roster, patches, level)),
+        filters=filters,
     )
 
 
@@ -391,10 +454,16 @@ def _economy(
     )
 
 
-def build_profile(rounds: Iterable[Round], team_id: str, geometry: MapGeometry) -> Profile | None:
-    """The team's Operator profile on defense, or ``None`` if it has no defense rounds."""
+def build_profile(
+    rounds: Iterable[Round], team_id: str, geometry: MapGeometry, filters: Filters = Filters()
+) -> Profile | None:
+    """The team's Operator profile on defense, or ``None`` if no defense round passes the filters.
+
+    Every figure, sample level and warning is computed on the filtered rounds only.
+    """
     defense = sorted(
-        iter_rounds_of_side(rounds, team_id, SIDE), key=lambda r: (r.action_started_at, r.number)
+        (r for r in iter_rounds_of_side(rounds, team_id, SIDE) if filters.keeps(r, team_id)),
+        key=lambda r: (r.action_started_at, r.number),
     )
     if not defense:
         return None
@@ -406,7 +475,7 @@ def build_profile(rounds: Iterable[Round], team_id: str, geometry: MapGeometry) 
         carrier = _carrier_of(r, team_id, main_id)
         if carrier is not None:
             carriers[r.game_id, r.number] = carrier
-    header = _header(team_id, geometry.calibration.map_name, defense, op_rounds, carriers)
+    header = _header(team_id, geometry.calibration.map_name, defense, op_rounds, carriers, filters)
     if not op_rounds:
         empty = share(0, [])
         return Profile(
@@ -535,9 +604,25 @@ def profile_lines(p: Profile) -> list[str]:
             f"{'':<12} Main carrier could afford it and did not carry it (deduction): "
             f"{_s(e.could_afford_not_carried_deduction)}"
         )
+    if h.filters.active:
+        lines.insert(1, f"Filters      {filters_text(h.filters)}")
     lines += [f"Warning: {w}" for w in h.warnings]
     lines.append(
         f"{LOW_MARK} low sample: fewer than {MEDIUM_MIN_ROUNDS} rounds or "
         f"{MEDIUM_MIN_MATCHES} matches behind the figure"
     )
     return lines
+
+
+def filters_text(f: Filters) -> str:
+    parts = []
+    if f.since or f.until:
+        parts.append(f"{f.since or '…'} → {f.until or '…'}")
+    if f.patch:
+        parts.append(f"patch {f.patch}")
+    if f.roster:
+        parts.append(
+            f"current roster ({', '.join(f.roster.names)}; latest map {f.roster.as_of}; "
+            f"at least {f.roster.min_players} of them)"
+        )
+    return " · ".join(parts)
