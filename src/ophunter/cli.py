@@ -6,6 +6,7 @@ import json
 import random
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import date
 from itertools import islice
 from pathlib import Path
@@ -32,8 +33,13 @@ from ophunter.png import read_alpha
 from ophunter.profile import (
     CurrentRoster,
     Filters,
+    Profile,
+    RoundRow,
     TeamLookupError,
     build_profile,
+    evidence_rows,
+    evidence_to_dict,
+    find_evidence,
     profile_lines,
     profile_to_dict,
     resolve_team,
@@ -248,44 +254,91 @@ def _current_roster(settings: Settings, rounds: list[Round], team_id: str) -> Cu
     )
 
 
-def profile(
-    settings: Settings,
-    team: str,
-    map_name: str,
-    as_json: bool,
-    since: str | None = None,
-    until: str | None = None,
-    patch: str | None = None,
-    roster: str = "all",
-) -> int:
-    """Operator profile of one team on one map, on defense, from the cache."""
+def _load_profile(settings: Settings, args: argparse.Namespace) -> Profile | None:
+    """The profile asked for by ``--team``, ``--map`` and the filters; prints why if none."""
+    map_name = args.map
     loaded = list(iter_cached_rounds(settings.cache_dir, map_name))
     if not loaded:
         print(f"No cached rounds for {map_name}: run 'ophunter build --map {map_name}' first")
-        return 1
+        return None
     names = team_names(loaded)
     known = read_team_names(settings.data_dir)
     for team_id in names:
         names[team_id] |= known.get(team_id, set())
     try:
-        team_id = resolve_team(team, names)
+        team_id = resolve_team(args.team, names)
     except TeamLookupError as error:
         print(f"{error} on {map_name}.")
         for candidate_id, candidate in error.candidates:
             print(f"  {candidate_id:>6}  {candidate}")
-        return 1
-    current = _current_roster(settings, loaded, team_id) if roster == "current" else None
-    filters = Filters(since, until, patch, current)
+        return None
+    current = _current_roster(settings, loaded, team_id) if args.roster == "current" else None
+    filters = Filters(args.since, args.until, args.patch, current)
     geometry = MapGeometry(load_calibration(_calibration_path(settings, map_name)))
     result = build_profile(loaded, team_id, geometry, filters)
     if result is None:
         extra = " that pass the filters" if filters.active else ""
         print(f"Team {team_id} has no defense rounds on {map_name}{extra}.")
+    return result
+
+
+def profile(settings: Settings, args: argparse.Namespace) -> int:
+    """Operator profile of one team on one map, on defense, from the cache."""
+    result = _load_profile(settings, args)
+    if result is None:
         return 1
-    if as_json:
+    if args.json:
         print(json.dumps(profile_to_dict(result)))
     else:
         print("\n".join(profile_lines(result)))
+    return 0
+
+
+def _evidence_line(row: RoundRow, matches: bool) -> str:
+    carrier = f"{row.carrier} ({row.agent})" if row.carrier else "-"
+    return (
+        f"{row.date}  {row.series_id:<8} {row.number:>3}  {row.rival:<22.22} "
+        f"{row.round_type:<6} {carrier:<22.22} {row.opening_zone or '-':<16.16} "
+        f"{row.first_kill or '-':<18} {'won' if row.won else 'lost':<4}  "
+        f"{'matches' if matches else 'exception'}"
+    )
+
+
+def evidence(settings: Settings, args: argparse.Namespace) -> int:
+    """Without a pattern: every figure of the profile and its pattern ID. With one: its rounds."""
+    result = _load_profile(settings, args)
+    if result is None:
+        return 1
+    if args.pattern is None:
+        if args.json:
+            print(
+                json.dumps(
+                    [
+                        {"pattern": e.pattern, "label": e.label, "share": asdict(e.share)}
+                        for e in result.evidence.values()
+                    ]
+                )
+            )
+            return 0
+        width = max(len(pid) for pid in result.evidence)
+        for e in result.evidence.values():
+            print(f"{e.pattern:<{width}} {e.share!s:>8}  {e.label}")
+        return 0
+    try:
+        found = find_evidence(result, args.pattern)
+    except KeyError as error:
+        print(error.args[0])
+        return 1
+    if args.json:
+        print(json.dumps(evidence_to_dict(result, found)))
+        return 0
+    print(f"{found.label}: {found.share} rounds ({found.share.matches} matches)")
+    print(
+        f"{'date':<10}  {'series':<8} {'rnd':>3}  {'rival':<22} {'type':<6} {'carrier':<22} "
+        f"{'zone 0-20s':<16} {'first kill':<18} {'res':<4}  pattern"
+    )
+    for row, matches in evidence_rows(result, found):
+        print(_evidence_line(row, matches))
     return 0
 
 
@@ -294,6 +347,18 @@ def _iso_date(value: str) -> str:
         return date.fromisoformat(value).isoformat()
     except ValueError as error:
         raise argparse.ArgumentTypeError(f"not a YYYY-MM-DD date: {value}") from error
+
+
+def _add_filters(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--since", type=_iso_date, help="first day, YYYY-MM-DD (inclusive)")
+    command.add_argument("--until", type=_iso_date, help="last day, YYYY-MM-DD (inclusive)")
+    command.add_argument("--patch", help="patch (12.08) or major version prefix (12)")
+    command.add_argument(
+        "--roster",
+        choices=("current", "all"),
+        default="all",
+        help="current: rounds with at least 4 of the five players of the team's latest map",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -311,10 +376,19 @@ def build_parser() -> argparse.ArgumentParser:
     build_cmd.add_argument("--map", required=True, help="GRID map name, for example lotus")
     build_cmd.add_argument("--limit", type=int, help="only the first N series (for quick runs)")
     build_cmd.add_argument("--workers", type=int, help="parallel processes")
-    rounds_cmd = commands.add_parser("rounds", help="rounds of one series, from the cache")
+    rounds_cmd = commands.add_parser(
+        "rounds",
+        help="rounds of one series (--series), or the rounds behind a profile figure (--team)",
+    )
     rounds_cmd.add_argument("--map", required=True)
-    rounds_cmd.add_argument("--series", required=True)
+    rounds_target = rounds_cmd.add_mutually_exclusive_group(required=True)
+    rounds_target.add_argument("--series", help="every round of one series")
+    rounds_target.add_argument("--team", help="team name (current or former) or ID")
+    rounds_cmd.add_argument(
+        "--pattern", help="pattern ID of a profile figure; without it, list the IDs"
+    )
     rounds_cmd.add_argument("--json", action="store_true", help="machine-readable output")
+    _add_filters(rounds_cmd)
     audit_cmd = commands.add_parser("audit", help="draw sampled Operator openings for review")
     audit_cmd.add_argument("--map", required=True)
     audit_cmd.add_argument("--rounds", type=int, default=20)
@@ -323,15 +397,7 @@ def build_parser() -> argparse.ArgumentParser:
     profile_cmd.add_argument("--team", required=True, help="team name (current or former) or ID")
     profile_cmd.add_argument("--map", required=True)
     profile_cmd.add_argument("--json", action="store_true", help="machine-readable output")
-    profile_cmd.add_argument("--since", type=_iso_date, help="first day, YYYY-MM-DD (inclusive)")
-    profile_cmd.add_argument("--until", type=_iso_date, help="last day, YYYY-MM-DD (inclusive)")
-    profile_cmd.add_argument("--patch", help="patch (12.08) or major version prefix (12)")
-    profile_cmd.add_argument(
-        "--roster",
-        choices=("current", "all"),
-        default="all",
-        help="current: rounds with at least 4 of the five players of the team's latest map",
-    )
+    _add_filters(profile_cmd)
     return parser
 
 
@@ -344,21 +410,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return maps_check(settings, args.map, args.series, args.json)
     if args.command == "build":
         return build(settings, args.map, args.limit, args.workers)
+    if args.command == "rounds" and args.team is not None:
+        return evidence(settings, args)
     if args.command == "rounds":
         return rounds(settings, args.map, args.series, args.json)
     if args.command == "audit":
         return audit(settings, args.map, args.rounds, args.seed)
     if args.command == "profile":
-        return profile(
-            settings,
-            args.team,
-            args.map,
-            args.json,
-            args.since,
-            args.until,
-            args.patch,
-            args.roster,
-        )
+        return profile(settings, args)
     return 2
 
 

@@ -13,9 +13,13 @@ from ophunter.profile import (
     CurrentRoster,
     Filters,
     SampleLevel,
+    Share,
     TeamLookupError,
     build_profile,
+    evidence_rows,
+    find_evidence,
     profile_lines,
+    profile_to_dict,
     resolve_team,
     roster_from_rounds,
     sample_level,
@@ -242,6 +246,18 @@ def test_profile_command_end_to_end(
     with pytest.raises(SystemExit):
         main(["profile", "--team", "t-def", "--map", "testmap", "--since", "2026-13-01"])
 
+    base = ["rounds", "--team", "t-def", "--map", "testmap"]
+    assert main(base) == 0
+    assert "opening.0-20s.zone.a-main" in capsys.readouterr().out
+    assert main([*base, "--pattern", "opening.0-20s.zone.a-main"]) == 0
+    out = capsys.readouterr().out
+    assert "1/1 rounds" in out and "matches" in out and "D1 (jett)" in out
+    assert main([*base, "--pattern", "first_kill.operator_kill", "--json"]) == 0
+    [row] = json.loads(capsys.readouterr().out)["rounds"]
+    assert row["matches"] is True and row["first_kill"] == "operator_kill"
+    assert main([*base, "--pattern", "nope"]) == 1
+    assert "Unknown pattern" in capsys.readouterr().out
+
 
 DAY = 86_400.0
 
@@ -302,3 +318,65 @@ def test_roster_from_rounds_uses_the_latest_round() -> None:
     roster = roster_from_rounds([make_round(1), replace(later, players=renamed)], "t-def")
     assert roster is not None and "new" in roster.player_ids and "d1" not in roster.player_ids
     assert roster_from_rounds([make_round(1)], "nobody") is None
+
+
+def _shares(value: object) -> list[Share]:
+    """Every Share inside a profile section, however deep."""
+    if isinstance(value, Share):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [s for item in value for s in _shares(item)]
+    if hasattr(value, "__dataclass_fields__"):
+        return [s for name in value.__dataclass_fields__ for s in _shares(getattr(value, name))]
+    return []
+
+
+def evidence_rounds() -> list[Round]:
+    op_kill = Kill(5.0, "d1", "a1", "operator", (4000.0, 0.0), (1000.0, 0.0))
+    return [
+        make_round(1, carrier=None, pistol=True),
+        make_round(2, kills=(op_kill,)),
+        make_round(3, samples=((0.0, 6000.0, 0.0),), ends_with_operator=True),
+        make_round(4, starts_with_operator=True),
+    ]
+
+
+def test_every_figure_has_the_rounds_behind_it() -> None:
+    p = build_profile(evidence_rounds(), "t-def", GEOMETRY)
+    assert p is not None
+    sections = (p.header, p.opening, p.first_kill, p.economy)
+    shares = [s for section in sections for s in _shares(section)]
+    assert shares and all(s.pattern in p.evidence for s in shares)
+    for s in shares:
+        found = p.evidence[s.pattern]
+        assert (found.share, len(found.rounds), len(found.matched)) == (s, s.total, s.count)
+        assert found.matched <= set(found.rounds) <= set(p.rows)
+
+
+def test_zone_evidence_marks_matches_and_exceptions_newest_first() -> None:
+    p = build_profile(evidence_rounds(), "t-def", GEOMETRY)
+    assert p is not None
+    found = find_evidence(p, "opening.0-20s.zone.a-main")
+    assert str(found.share) == "2/3" and found.label == 'Carrier in "A Main" in 0-20s'
+    rows = evidence_rows(p, found)
+    assert [(row.number, ok) for row, ok in rows] == [(4, True), (3, False), (2, True)]
+    newest = rows[0][0]
+    assert (newest.carrier, newest.opening_zone, newest.round_type) == ("D1", "A Main", "full")
+    assert (newest.rival, newest.won, newest.first_kill) == ("Att", True, "other")
+    assert p.rows["g-1", 1].carrier is None and p.rows["g-1", 1].first_kill is None
+    assert rows[2][0].first_kill == "operator_kill"
+
+
+def test_unknown_pattern_suggests_close_ids() -> None:
+    p = build_profile(evidence_rounds(), "t-def", GEOMETRY)
+    assert p is not None
+    with pytest.raises(KeyError, match=r"opening\.0-20s\.zone\.a-main"):
+        find_evidence(p, "a-main")
+
+
+def test_profile_json_carries_pattern_ids_but_not_the_rounds() -> None:
+    p = build_profile(evidence_rounds(), "t-def", GEOMETRY)
+    assert p is not None
+    parsed = json.loads(json.dumps(profile_to_dict(p)))
+    assert set(parsed) == {"header", "opening", "first_kill", "economy"}
+    assert parsed["first_kill"]["operator_kill"]["pattern"] == "first_kill.operator_kill"

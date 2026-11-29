@@ -11,6 +11,7 @@ deductions say so in their names.
   player holding it. The main carrier is whoever holds it in the most Operator rounds.
 """
 
+import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
@@ -57,20 +58,99 @@ def sample_level(rounds: int, matches: int) -> SampleLevel:
 
 @dataclass(frozen=True, slots=True)
 class Share:
-    """``count`` of ``total`` rounds (or events), with the matches behind ``total``."""
+    """``count`` of ``total`` rounds, with the matches behind ``total``.
+
+    ``pattern`` names the figure; ``ophunter rounds --pattern`` lists the rounds behind it.
+    """
 
     count: int
     total: int
     matches: int
     level: SampleLevel
+    pattern: str = ""
 
     def __str__(self) -> str:
         return f"{self.count}/{self.total}"
 
 
-def share(count: int, denominator: Sequence[Round]) -> Share:
-    matches = len({r.game_id for r in denominator})
-    return Share(count, len(denominator), matches, sample_level(len(denominator), matches))
+type RoundKey = tuple[str, int]
+"""(game ID, round number)."""
+
+
+def round_key(r: Round) -> RoundKey:
+    return r.game_id, r.number
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-") or "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class Evidence:
+    """The rounds behind one figure: its denominator and which of them match."""
+
+    pattern: str
+    label: str
+    share: Share
+    rounds: tuple[RoundKey, ...]
+    matched: frozenset[RoundKey]
+
+
+@dataclass(frozen=True, slots=True)
+class RoundRow:
+    """One defense round as the evidence lists show it."""
+
+    series_id: str
+    game_id: str
+    number: int
+    date: str
+    patch: str
+    rival: str
+    round_type: str
+    carrier: str | None
+    agent: str | None
+    opening_zone: str | None
+    """Carrier's zone in 0-20 s."""
+    first_kill: str | None
+    """``operator_kill``, ``carrier_dies_first`` or ``other`` (Operator rounds only)."""
+    won: bool
+
+
+class _Recorder:
+    """Builds every share and keeps the rounds behind it, so figures and evidence never diverge."""
+
+    def __init__(self) -> None:
+        self.evidence: dict[str, Evidence] = {}
+
+    def share(
+        self, pattern: str, label: str, denominator: Sequence[Round], matched: Iterable[Round]
+    ) -> Share:
+        keys = tuple(round_key(r) for r in denominator)
+        hits = frozenset(round_key(r) for r in matched) & frozenset(keys)
+        matches = len({r.game_id for r in denominator})
+        result = Share(len(hits), len(keys), matches, sample_level(len(keys), matches), pattern)
+        self.evidence[pattern] = Evidence(pattern, label, result, keys, hits)
+        return result
+
+    def named(
+        self,
+        prefix: str,
+        label: str,
+        groups: dict[str, list[Round]],
+        denominator: Sequence[Round],
+        limit: int | None = None,
+        geometry: MapGeometry | None = None,
+    ) -> tuple[Named, ...]:
+        """One share per group, largest first; ``label`` takes ``{name}``."""
+        ordered = sorted(groups.items(), key=lambda item: -len(item[1]))[:limit]
+        return tuple(
+            Named(
+                name,
+                self.share(f"{prefix}.{slug(name)}", label.format(name=name), denominator, rs),
+                geometry.is_outside_site(name) if geometry else None,
+            )
+            for name, rs in ordered
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +280,7 @@ class Economy:
     by_round_type: tuple[Named, ...]
     """Operator rounds over defense rounds of each economic type."""
     origin_deduction: tuple[Named, ...]
-    """Bought, kept or received (a deduction), over carrier-rounds."""
+    """Bought, kept or received (a deduction) for the carrier of each Operator round."""
     ends_with_operator: Share
     """Operator rounds where the team still holds it when the round ends."""
     has_it_next_round: Share
@@ -216,27 +296,31 @@ class Profile:
     opening: tuple[PhaseOpening, ...]
     first_kill: FirstKill
     economy: Economy
+    rows: dict[RoundKey, RoundRow]
+    """Every defense round of the profile."""
+    evidence: dict[str, Evidence]
+    """Pattern ID -> the rounds behind that figure."""
 
 
 def profile_to_dict(p: Profile) -> dict[str, Any]:
-    return asdict(p)
+    """The figures only; the rounds behind each one come from ``evidence_to_dict``."""
+    return {
+        "header": asdict(p.header),
+        "opening": [asdict(o) for o in p.opening],
+        "first_kill": asdict(p.first_kill),
+        "economy": asdict(p.economy),
+    }
 
 
 def _date(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, UTC).date().isoformat()
 
 
-def _top(counter: Counter[str], denominator: Sequence[Round], limit: int) -> tuple[Named, ...]:
-    return tuple(Named(name, share(n, denominator)) for name, n in counter.most_common(limit))
-
-
-def _zones(
-    counter: Counter[str], denominator: Sequence[Round], geometry: MapGeometry, limit: int
-) -> tuple[Named, ...]:
-    return tuple(
-        Named(zone, share(n, denominator), geometry.is_outside_site(zone))
-        for zone, n in counter.most_common(limit)
-    )
+def _group(items: Iterable[tuple[str, Round]]) -> dict[str, list[Round]]:
+    groups: dict[str, list[Round]] = {}
+    for name, r in items:
+        groups.setdefault(name, []).append(r)
+    return groups
 
 
 def _player(r: Round, player_id: str) -> PlayerRound | None:
@@ -248,15 +332,15 @@ def _carrier_of(r: Round, team_id: str, main_id: str | None) -> PlayerRound | No
     return next((p for p in carriers if p.player_id == main_id), carriers[0] if carriers else None)
 
 
-def _warnings(roster: Counter[str], patches: Sequence[str], op_level: SampleLevel) -> list[str]:
+def _warnings(players: int, patches: Sequence[str], op_level: SampleLevel) -> list[str]:
     warnings = []
     if op_level is SampleLevel.LOW:
         warnings.append(
             f"Low sample: fewer than {MEDIUM_MIN_ROUNDS} Operator rounds or "
             f"{MEDIUM_MIN_MATCHES} matches; read it as a hint."
         )
-    if len(roster) > ROSTER_SIZE:
-        warnings.append(f"Mixed rosters: {len(roster)} players across the sample.")
+    if players > ROSTER_SIZE:
+        warnings.append(f"Mixed rosters: {players} players across the sample.")
     majors = {patch.split(".")[0] for patch in patches if patch}
     if len(majors) > 1:
         warnings.append(f"Mixed major patches: {', '.join(sorted(majors))}.")
@@ -264,31 +348,31 @@ def _warnings(roster: Counter[str], patches: Sequence[str], op_level: SampleLeve
 
 
 def _header(
+    rec: _Recorder,
     team_id: str,
     map_name: str,
     defense: Sequence[Round],
     op_rounds: Sequence[Round],
-    carriers: dict[tuple[str, int], PlayerRound],
+    carriers: dict[RoundKey, PlayerRound],
     filters: Filters,
 ) -> Header:
     latest = max(defense, key=lambda r: r.action_started_at)
     team = latest.team(SIDE)
     names = {p.player_id: p.name for r in defense for p in r.players_of(team_id)}
-    roster = Counter(p.player_id for r in defense for p in r.players_of(team_id))
+    played = _group((names[p.player_id], r) for r in defense for p in r.players_of(team_id))
     patches = tuple(sorted({r.patch for r in defense if r.patch}))
-    op_share = share(len(op_rounds), defense)
     level = sample_level(len(op_rounds), len({r.game_id for r in op_rounds}))
     main: Carrier | None = None
-    by_carrier = Counter(c.player_id for c in carriers.values())
+    by_carrier = _group((carriers[round_key(r)].player_id, r) for r in op_rounds)
     if by_carrier:
-        main_id, held = by_carrier.most_common(1)[0]
-        agents = Counter(c.agent for c in carriers.values() if c.player_id == main_id)
-        main_rounds = [r for r in op_rounds if carriers[r.game_id, r.number].player_id == main_id]
+        main_id, held = max(by_carrier.items(), key=lambda item: len(item[1]))
+        main_name = names.get(main_id, main_id)
+        agents = _group((carriers[round_key(r)].agent, r) for r in held)
         main = Carrier(
             main_id,
-            names.get(main_id, main_id),
-            share(held, op_rounds),
-            _top(agents, main_rounds, len(agents)),
+            main_name,
+            rec.share("header.main_carrier", f"{main_name} holds the Operator", op_rounds, held),
+            rec.named("header.main_carrier.agent", f"{main_name} on {{name}}", agents, held),
         )
     return Header(
         team_id=team_id,
@@ -300,48 +384,61 @@ def _header(
         last_date=_date(latest.action_started_at),
         patches=patches,
         defense_rounds=len(defense),
-        operator_rounds=op_share,
-        level=level,
-        roster=tuple(
-            Named(names.get(pid, pid), share(n, defense)) for pid, n in roster.most_common()
+        operator_rounds=rec.share(
+            "header.operator_rounds",
+            "Defense rounds that start with the Operator",
+            defense,
+            op_rounds,
         ),
+        level=level,
+        roster=rec.named("header.roster", "Defense rounds played by {name}", played, defense),
         main_carrier=main,
-        warnings=tuple(_warnings(roster, patches, level)),
+        warnings=tuple(_warnings(len(names), patches, level)),
         filters=filters,
     )
 
 
 def _opening(
+    rec: _Recorder,
     op_rounds: Sequence[Round],
-    carriers: dict[tuple[str, int], PlayerRound],
+    where: dict[RoundKey, dict[str, Presence]],
     geometry: MapGeometry,
 ) -> tuple[PhaseOpening, ...]:
-    by_round: dict[tuple[str, int], dict[str, Presence]] = {}
-    for r in op_rounds:
-        carrier = carriers[r.game_id, r.number]
-        by_round[r.game_id, r.number] = {
-            p.phase: p for p in presence(r, carrier.player_id, geometry)
-        }
     result = []
     for phase in (p.name for p in phases(op_rounds[0])):
-        alive = [r for r in op_rounds if phase in by_round[r.game_id, r.number]]
+        alive = [r for r in op_rounds if phase in where[round_key(r)]]
         if not alive:
             continue
-        here = [by_round[r.game_id, r.number][phase] for r in alive]
+        at = {round_key(r): where[round_key(r)][phase] for r in alive}
         holds: Share | None = None
         if phase != OPENING_PHASE:
-            both = [r for r in alive if OPENING_PHASE in by_round[r.game_id, r.number]]
-            same = sum(
-                by_round[r.game_id, r.number][phase].zone
-                == by_round[r.game_id, r.number][OPENING_PHASE].zone
-                for r in both
+            both = [r for r in alive if OPENING_PHASE in where[round_key(r)]]
+            same = [
+                r for r in both if at[round_key(r)].zone == where[round_key(r)][OPENING_PHASE].zone
+            ]
+            holds = rec.share(
+                f"opening.{phase}.holds",
+                f"Carrier in the same zone in {phase} as in {OPENING_PHASE}",
+                both,
+                same,
             )
-            holds = share(same, both)
         result.append(
             PhaseOpening(
                 phase=phase,
-                zones=_zones(Counter(p.zone for p in here), alive, geometry, TOP_ZONES),
-                outside_site=share(sum(p.outside_site for p in here), alive),
+                zones=rec.named(
+                    f"opening.{phase}.zone",
+                    f'Carrier in "{{name}}" in {phase}',
+                    _group((at[round_key(r)].zone, r) for r in alive),
+                    alive,
+                    TOP_ZONES,
+                    geometry,
+                ),
+                outside_site=rec.share(
+                    f"opening.{phase}.outside_site",
+                    f"Carrier outside the site in {phase}",
+                    alive,
+                    [r for r in alive if at[round_key(r)].outside_site],
+                ),
                 holds_opening_zone=holds,
             )
         )
@@ -355,102 +452,185 @@ def _phase_at(r: Round, t: float) -> str:
     return phases(r)[-1].name
 
 
+def _first_kill_outcome(r: Round, team_id: str, carrier: PlayerRound) -> str:
+    team_ids = {p.player_id for p in r.players_of(team_id)}
+    first = r.first_kill
+    if first and first.killer_id in team_ids and first.weapon == OPERATOR:
+        return "operator_kill"
+    if first and first.victim_id == carrier.player_id:
+        return "carrier_dies_first"
+    return "other"
+
+
+FIRST_KILL_LABELS = {
+    "operator_kill": "The round's first kill is an Operator kill by the team",
+    "carrier_dies_first": "The carrier is the round's first death",
+    "other": "The first kill is neither",
+}
+
+
 def _first_kill(
+    rec: _Recorder,
     team_id: str,
     op_rounds: Sequence[Round],
-    carriers: dict[tuple[str, int], PlayerRound],
+    carriers: dict[RoundKey, PlayerRound],
     geometry: MapGeometry,
 ) -> FirstKill:
-    outcome: Counter[str] = Counter()
-    death_zones: Counter[str] = Counter()
-    death_phases: Counter[str] = Counter()
-    death_rounds: list[Round] = []
+    outcomes = _group(
+        (_first_kill_outcome(r, team_id, carriers[round_key(r)]), r) for r in op_rounds
+    )
+    death_zones: list[tuple[str, Round]] = []
+    death_phases: list[tuple[str, Round]] = []
     operator_kills = 0
-    rounds_with_kill = 0
+    with_kill: list[Round] = []
     for r in op_rounds:
-        carrier = carriers[r.game_id, r.number]
+        carrier = carriers[round_key(r)]
         team_ids = {p.player_id for p in r.players_of(team_id)}
-        first = r.first_kill
-        if first and first.killer_id in team_ids and first.weapon == OPERATOR:
-            outcome["operator_kill"] += 1
-        elif first and first.victim_id == carrier.player_id:
-            outcome["carrier_dies_first"] += 1
-        else:
-            outcome["other"] += 1
         kills = [k for k in r.kills if k.killer_id in team_ids and k.weapon == OPERATOR]
         operator_kills += len(kills)
-        rounds_with_kill += bool(kills)
+        if kills:
+            with_kill.append(r)
         death = next((k for k in r.kills if k.victim_id == carrier.player_id), None)
         if death is None:
             continue
         spot = death.victim_at or position_at(r, carrier.player_id, max(0.0, death.t - 0.5))
-        death_rounds.append(r)
-        death_zones[geometry.zone(*spot) if spot else "unknown"] += 1
-        death_phases[_phase_at(r, death.t)] += 1
+        death_zones.append((geometry.zone(*spot) if spot else "unknown", r))
+        death_phases.append((_phase_at(r, death.t), r))
+    deaths = [r for _, r in death_zones]
+    by_phase = _group(death_phases)
+    shares = {
+        name: rec.share(f"first_kill.{name}", label, op_rounds, outcomes.get(name, []))
+        for name, label in FIRST_KILL_LABELS.items()
+    }
     return FirstKill(
-        operator_kill=share(outcome["operator_kill"], op_rounds),
-        carrier_dies_first=share(outcome["carrier_dies_first"], op_rounds),
-        other=share(outcome["other"], op_rounds),
-        carrier_deaths=len(death_rounds),
-        death_zones=_zones(death_zones, death_rounds, geometry, TOP_ZONES),
+        operator_kill=shares["operator_kill"],
+        carrier_dies_first=shares["carrier_dies_first"],
+        other=shares["other"],
+        carrier_deaths=len(deaths),
+        death_zones=rec.named(
+            "first_kill.death_zone",
+            'Carrier dies in "{name}"',
+            _group(death_zones),
+            deaths,
+            TOP_ZONES,
+            geometry,
+        ),
         death_phases=tuple(
-            Named(p.name, share(death_phases[p.name], death_rounds))
+            Named(
+                p.name,
+                rec.share(
+                    f"first_kill.death_phase.{p.name}",
+                    f"Carrier dies in {p.name}",
+                    deaths,
+                    by_phase[p.name],
+                ),
+            )
             for p in phases(op_rounds[0])
-            if death_phases[p.name]
+            if p.name in by_phase
         ),
         operator_kills=operator_kills,
-        rounds_with_operator_kill=share(rounds_with_kill, op_rounds),
+        rounds_with_operator_kill=rec.share(
+            "first_kill.operator_kill_rounds",
+            "Rounds with at least one Operator kill by the team",
+            op_rounds,
+            with_kill,
+        ),
     )
 
 
 def _economy(
+    rec: _Recorder,
     team_id: str,
     defense: Sequence[Round],
     op_rounds: Sequence[Round],
-    carriers: dict[tuple[str, int], PlayerRound],
+    carriers: dict[RoundKey, PlayerRound],
     main_id: str | None,
 ) -> Economy:
-    by_type: dict[RoundType, list[Round]] = {}
-    for r in defense:
-        by_type.setdefault(round_type(r, team_id), []).append(r)
-    op_keys = {(r.game_id, r.number) for r in op_rounds}
+    by_type = _group((round_type(r, team_id).value, r) for r in defense)
     type_shares = tuple(
-        Named(kind.value, share(sum((r.game_id, r.number) in op_keys for r in rs), rs))
+        Named(
+            kind.value,
+            rec.share(
+                f"economy.type.{kind.value}",
+                f"{kind.value.capitalize()} rounds with the Operator",
+                rs,
+                op_rounds,
+            ),
+        )
         for kind in (RoundType.FULL, RoundType.FORCE, RoundType.ECO, RoundType.PISTOL)
-        if (rs := by_type.get(kind))
+        if (rs := by_type.get(kind.value))
     )
-    origins = Counter(
-        str(origin)
+    origins = _group(
+        (str(origin), r)
         for r in op_rounds
-        for p in operator_carriers(r, team_id)
-        if (origin := operator_origin(p)) is not None
+        if (origin := operator_origin(carriers[round_key(r)])) is not None
     )
-    carrier_rounds = [r for r in op_rounds for _ in operator_carriers(r, team_id)]
-    by_key = {(r.game_id, r.number): r for r in defense}
+    by_key = {round_key(r): r for r in defense}
     ended = [r for r in op_rounds if any(p.operator_at_round_end for p in r.players_of(team_id))]
     followed = [r for r in ended if (r.game_id, r.number + 1) in by_key]
-    kept = sum(
-        any(p.operator_at_buy_start for p in by_key[r.game_id, r.number + 1].players_of(team_id))
+    kept = [
+        r
         for r in followed
-    )
+        if any(p.operator_at_buy_start for p in by_key[r.game_id, r.number + 1].players_of(team_id))
+    ]
     could_afford: Share | None = None
     if main_id is not None:
         affordable = []
-        not_carried = 0
         for r in defense:
             player = _player(r, main_id)
             if r.pistol or player is None:
                 continue
             if player.money_at_buy_start >= OPERATOR_PRICE + HEAVY_SHIELD_PRICE:
-                affordable.append(r)
-                not_carried += not player.operator_after_buy
-        could_afford = share(not_carried, affordable)
+                affordable.append((r, player))
+        could_afford = rec.share(
+            "economy.could_afford",
+            "Main carrier could afford the Operator and heavy shields and did not carry it "
+            "(deduction)",
+            [r for r, _ in affordable],
+            [r for r, player in affordable if not player.operator_after_buy],
+        )
     return Economy(
         by_round_type=type_shares,
-        origin_deduction=_top(origins, carrier_rounds, len(origins)),
-        ends_with_operator=share(len(ended), op_rounds),
-        has_it_next_round=share(kept, followed),
+        origin_deduction=rec.named(
+            "economy.origin", "Carrier's Operator was {name} (deduction)", origins, op_rounds
+        ),
+        ends_with_operator=rec.share(
+            "economy.ends_with_operator",
+            "The team ends the round with the Operator",
+            op_rounds,
+            ended,
+        ),
+        has_it_next_round=rec.share(
+            "economy.next_round",
+            "After ending with it, the team holds it at the next buy (same side)",
+            followed,
+            kept,
+        ),
         could_afford_not_carried_deduction=could_afford,
+    )
+
+
+def _row(
+    r: Round,
+    team_id: str,
+    carrier: PlayerRound | None,
+    where: dict[str, Presence],
+) -> RoundRow:
+    rival = next((t.name for t in r.teams if t.team_id != team_id), "?")
+    opening = where.get(OPENING_PHASE)
+    return RoundRow(
+        series_id=r.series_id,
+        game_id=r.game_id,
+        number=r.number,
+        date=_date(r.action_started_at),
+        patch=r.patch,
+        rival=rival,
+        round_type=round_type(r, team_id).value,
+        carrier=carrier.name if carrier else None,
+        agent=carrier.agent if carrier else None,
+        opening_zone=opening.zone if opening else None,
+        first_kill=_first_kill_outcome(r, team_id, carrier) if carrier else None,
+        won=r.winner_team_id == team_id,
     )
 
 
@@ -470,26 +650,58 @@ def build_profile(
     op_rounds = [r for r in defense if operator_carriers(r, team_id)]
     counts = Counter(p.player_id for r in op_rounds for p in operator_carriers(r, team_id))
     main_id = counts.most_common(1)[0][0] if counts else None
-    carriers: dict[tuple[str, int], PlayerRound] = {}
+    carriers: dict[RoundKey, PlayerRound] = {}
     for r in op_rounds:
         carrier = _carrier_of(r, team_id, main_id)
         if carrier is not None:
-            carriers[r.game_id, r.number] = carrier
-    header = _header(team_id, geometry.calibration.map_name, defense, op_rounds, carriers, filters)
-    if not op_rounds:
-        empty = share(0, [])
-        return Profile(
-            header,
-            (),
-            FirstKill(empty, empty, empty, 0, (), (), 0, empty),
-            _economy(team_id, defense, op_rounds, carriers, main_id),
-        )
-    return Profile(
-        header=header,
-        opening=_opening(op_rounds, carriers, geometry),
-        first_kill=_first_kill(team_id, op_rounds, carriers, geometry),
-        economy=_economy(team_id, defense, op_rounds, carriers, main_id),
+            carriers[round_key(r)] = carrier
+    where = {
+        round_key(r): {p.phase: p for p in presence(r, carriers[round_key(r)].player_id, geometry)}
+        for r in op_rounds
+    }
+    rec = _Recorder()
+    header = _header(
+        rec, team_id, geometry.calibration.map_name, defense, op_rounds, carriers, filters
     )
+    if op_rounds:
+        opening = _opening(rec, op_rounds, where, geometry)
+        first_kill = _first_kill(rec, team_id, op_rounds, carriers, geometry)
+    else:
+        empty = Share(0, 0, 0, SampleLevel.LOW)
+        opening, first_kill = (), FirstKill(empty, empty, empty, 0, (), (), 0, empty)
+    economy = _economy(rec, team_id, defense, op_rounds, carriers, main_id)
+    rows = {
+        round_key(r): _row(r, team_id, carriers.get(round_key(r)), where.get(round_key(r), {}))
+        for r in defense
+    }
+    return Profile(header, opening, first_kill, economy, rows, rec.evidence)
+
+
+# --- Evidence ----------------------------------------------------------------------------------
+
+
+def find_evidence(p: Profile, pattern: str) -> Evidence:
+    """The evidence of one pattern ID; raises ``KeyError`` with close IDs in its message."""
+    if pattern in p.evidence:
+        return p.evidence[pattern]
+    close = [pid for pid in p.evidence if pattern.casefold() in pid]
+    raise KeyError(
+        f"Unknown pattern '{pattern}'" + (f"; did you mean {', '.join(close)}?" if close else "")
+    )
+
+
+def evidence_rows(p: Profile, evidence: Evidence) -> list[tuple[RoundRow, bool]]:
+    """The rounds behind a figure, newest first, each with whether it matches the pattern."""
+    return [(p.rows[k], k in evidence.matched) for k in reversed(evidence.rounds)]
+
+
+def evidence_to_dict(p: Profile, evidence: Evidence) -> dict[str, Any]:
+    return {
+        "pattern": evidence.pattern,
+        "label": evidence.label,
+        "share": asdict(evidence.share),
+        "rounds": [asdict(row) | {"matches": ok} for row, ok in evidence_rows(p, evidence)],
+    }
 
 
 # --- Team lookup -------------------------------------------------------------------------------
@@ -610,6 +822,10 @@ def profile_lines(p: Profile) -> list[str]:
     lines.append(
         f"{LOW_MARK} low sample: fewer than {MEDIUM_MIN_ROUNDS} rounds or "
         f"{MEDIUM_MIN_MATCHES} matches behind the figure"
+    )
+    lines.append(
+        f"Rounds behind any figure: ophunter rounds --team {h.team_id} --map {h.map_name} "
+        "[--pattern ID] (same filters)"
     )
     return lines
 
