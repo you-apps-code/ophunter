@@ -13,6 +13,7 @@ OpHunter is a pre-match scouting tool for VALORANT coaches. It profiles how an o
 ## Hard rules
 
 - **Never commit GRID data or anything derived from it.** That covers `.zst` and `.jsonl` files, `meta/` or `series.csv` copies, and any extract, cache or database built from the data. The data is licensed only for the hackathon. Read it from a local clone outside this repository through `STL_DATA_DIR`. Check `git diff --cached --name-only` before every commit and never stage blindly with `git add -A` or `git add .`.
+- The same applies to the web app: no GRID data or derived files in `web/public/`, in the built bundle or in a deployment, except the exported demo files that the data licence allows (aggregates and the listed sample rounds). Keep exports in an ignored folder.
 - Only the Operator is profiled. Other snipers (Marshal, Outlaw) and Chamber's Tour de Force are out of scope.
 - Report positions, not view angles: GRID gives player positions, and view direction only when an ability is cast.
 - Show the sample behind every pattern (rounds and matches) and say when the sample is too small.
@@ -24,3 +25,10 @@ OpHunter is a pre-match scouting tool for VALORANT coaches. It profiles how an o
 
 - Keep changes small and focused, and verify them (tests, builds, or running the app) before calling them done.
 - Record important decisions in the project documentation.
+
+## Web app
+
+- The web app lives in `web/` and uses pnpm.
+- Keep data access (API calls or exported JSON files) in its own layer, separate from components, with types that match the JSON contract of the core.
+- Business logic stays in the Python core; the web app only displays its results.
+- Cover loading, error and empty states, keyboard navigation, readable contrast and labels on controls. Check desktop and mobile.
