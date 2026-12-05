@@ -35,6 +35,11 @@ cache/
 .idea/dataSources.local.xml
 .idea/dataSources/
 .idea/sqldialects.xml
+# Interpreter name and module files hold a local path; PyCharm rebuilds them
+# from pyproject.toml.
+.idea/misc.xml
+.idea/modules.xml
+.idea/*.iml
 *.iws
 out/
 
