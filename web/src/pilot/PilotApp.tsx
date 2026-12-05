@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Minimap } from "./components/Minimap";
-import { ReplayPlayer } from "./components/ReplayPlayer";
+import { Minimap } from "../components/Minimap";
+import { ReplayPlayer } from "../components/ReplayPlayer";
 import {
   dataSource,
   MissingDataError,
-} from "./data/source";
+} from "../data/source";
 import type {
   DataSource,
   EvidenceResult,
@@ -15,7 +15,8 @@ import type {
   RosterFilter,
   SelectedProfile,
   TeamSummary,
-} from "./data/types";
+} from "../data/types";
+import "./pilot.css";
 
 interface ScreenState {
   team: string;
@@ -166,7 +167,7 @@ function ReplayExamples({
   );
 }
 
-export function App({ source = dataSource }: { source?: DataSource }) {
+export function PilotApp({ source = dataSource }: { source?: DataSource }) {
   const [screen, setScreen] = useState(fromUrl);
   const [teams, setTeams] = useState<TeamSummary[] | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -291,17 +292,17 @@ export function App({ source = dataSource }: { source?: DataSource }) {
   }
 
   if (!teams && !catalogError) {
-    return <main className="state-panel" aria-live="polite">Loading opponent scouting data…</main>;
+    return <main className="pilot-root state-panel" aria-live="polite">Loading opponent scouting data…</main>;
   }
   if (catalogError) {
-    return <main className="state-panel state-error" role="alert"><h1>Could not load the export</h1><p>{catalogError}</p></main>;
+    return <main className="pilot-root state-panel state-error" role="alert"><h1>Could not load the export</h1><p>{catalogError}</p></main>;
   }
   if (!teams?.length) {
-    return <main className="state-panel"><h1>No exported scouting profiles</h1><p>Export a local profile with <code>ophunter export --full</code> and reload.</p></main>;
+    return <main className="pilot-root state-panel"><h1>No exported scouting profiles</h1><p>Export a local profile with <code>ophunter export --full</code> and reload.</p></main>;
   }
 
   return (
-    <main className="app-shell">
+    <main className="pilot-root app-shell">
       <header className="site-header">
         <a className="wordmark" href="/" aria-label="OpHunter home">OP<span>H</span>UNTER</a>
         <p>Pre-match Operator scouting</p>

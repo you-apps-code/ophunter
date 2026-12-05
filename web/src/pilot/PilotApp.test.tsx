@@ -1,8 +1,8 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { App } from "./App";
-import { MissingDataError } from "./data/source";
+import { PilotApp } from "./PilotApp";
+import { MissingDataError } from "../data/source";
 import type {
   DataSource,
   EvidenceResult,
@@ -11,12 +11,12 @@ import type {
   SelectedProfile,
   TeamMapDocument,
   TeamSummary,
-} from "./data/types";
-import map from "../fixtures/export/maps/testmap.json";
-import roundOne from "../fixtures/export/replays/testmap/game-1-1.json";
-import roundTwo from "../fixtures/export/replays/testmap/game-1-2.json";
-import teamDocument from "../fixtures/export/teams/t-def/testmap.json";
-import teams from "../fixtures/export/teams.json";
+} from "../data/types";
+import map from "../../fixtures/export/maps/testmap.json";
+import roundOne from "../../fixtures/export/replays/testmap/game-1-1.json";
+import roundTwo from "../../fixtures/export/replays/testmap/game-1-2.json";
+import teamDocument from "../../fixtures/export/teams/t-def/testmap.json";
+import teams from "../../fixtures/export/teams.json";
 
 afterEach(() => {
   cleanup();
@@ -63,12 +63,15 @@ function fixtureSource(): DataSource {
     async getReplay(_team, _map, _filters, _pattern, kind): Promise<Replay> {
       return kind === "matches" ? matches : exception;
     },
+    async getRoundReplay(_team, _map, _filters, _gameId, round): Promise<Replay> {
+      return round === 1 ? matches : exception;
+    },
   };
 }
 
 describe("pilot profile screen", () => {
   it("starts without a selected opponent until the coach picks one", async () => {
-    render(<App source={fixtureSource()} />);
+    render(<PilotApp source={fixtureSource()} />);
 
     expect(await screen.findByRole("heading", { name: "Choose an opponent" })).toBeTruthy();
     expect((screen.getByRole("combobox", { name: "Opponent" }) as HTMLSelectElement).value).toBe("");
@@ -77,7 +80,7 @@ describe("pilot profile screen", () => {
   });
 
   it("shows the quick read and lets a keyboard-operable control open the exception replay", async () => {
-    render(<App source={fixtureSource()} />);
+    render(<PilotApp source={fixtureSource()} />);
 
     fireEvent.change(await screen.findByRole("combobox", { name: "Opponent" }), { target: { value: "t-def" } });
     expect(window.location.search).toContain("team=t-def");
@@ -97,7 +100,7 @@ describe("pilot profile screen", () => {
       },
     };
     window.history.replaceState(null, "", "/?team=t-def&roster=current");
-    render(<App source={emptySource} />);
+    render(<PilotApp source={emptySource} />);
     expect(await screen.findByRole("heading", { name: "No data for this selection" })).toBeTruthy();
   });
 
@@ -107,7 +110,7 @@ describe("pilot profile screen", () => {
       getManifest: () => new Promise(() => {}),
       getTeams: () => new Promise(() => {}),
     };
-    const pending = render(<App source={pendingSource} />);
+    const pending = render(<PilotApp source={pendingSource} />);
     expect(screen.getByText("Loading opponent scouting data…")).toBeTruthy();
     pending.unmount();
 
@@ -117,7 +120,7 @@ describe("pilot profile screen", () => {
         throw new Error("offline");
       },
     };
-    render(<App source={errorSource} />);
+    render(<PilotApp source={errorSource} />);
     expect(await screen.findByRole("heading", { name: "Could not load the export" })).toBeTruthy();
   });
 });

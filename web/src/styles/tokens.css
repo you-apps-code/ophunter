@@ -1,0 +1,33 @@
+:root {
+  --oh-bg: #0C0D18;
+  --oh-surface: #15162C;
+  --oh-surface-2: #1A1B36;
+  --oh-raised: #2A2C52;
+  --oh-line: #262848;
+  --oh-line-strong: #34365E;
+  --oh-text: #FFFFFF;
+  --oh-text-2: #C9CBE6;
+  --oh-muted: #A9ABC6;
+  --oh-faint: #8A8CAB;
+  --oh-op: #FF5465;
+  --oh-op-soft: #FF8A95;
+  --oh-on-op: #1A060B;
+  --oh-purple: #7C6CF2;
+  --oh-purple-dim: #4A3A78;
+  --oh-blue: #5AB8FF;
+  --oh-tile-edge: #5B8DEF;
+  --oh-won: #3DCFA5;
+  --oh-lost: #A9ABC6;
+  --oh-lost-edge: #5A5C88;
+  --oh-gold: #F5C96A;
+  --oh-gold-text: #E6D6B0;
+  --oh-map-bg: #121329;
+  --oh-callout-dot: #3E4170;
+  --oh-callout-text: #A2A4C4;
+  --oh-site-letter: #2E3160;
+  --oh-card-main: linear-gradient(125deg, #1C1E3E 0%, #15162C 55%, #1B1544 100%);
+  --oh-card-secondary: linear-gradient(160deg, #1E1F40 0%, #241A40 100%);
+  --oh-card-position: linear-gradient(150deg, #3A1E2C 0%, #15162C 60%);
+  --oh-card-first: linear-gradient(150deg, #1B2C40 0%, #15162C 60%);
+  --oh-card-economy: linear-gradient(150deg, #2E2618 0%, #15162C 60%);
+}

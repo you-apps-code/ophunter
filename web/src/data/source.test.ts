@@ -3,7 +3,7 @@ import teamDocument from "../../fixtures/export/teams/t-def/testmap.json";
 import teams from "../../fixtures/export/teams.json";
 import replay from "../../fixtures/export/replays/testmap/game-1-1.json";
 import { describe, expect, it, vi } from "vitest";
-import type { TeamMapDocument } from "./types";
+import { replayRoundKey, replayRoundKeys, type TeamMapDocument } from "./types";
 import { createDataSource, DataRequestError, MissingDataError } from "./source";
 
 function fixtureSource(profile: unknown = teamDocument) {
@@ -41,6 +41,15 @@ describe("static data source", () => {
 
     const loadedReplay = await source.getReplay("t-def", "testmap", filters, pattern!, "matches", 0);
     expect(loadedReplay.number).toBe(1);
+    expect(await source.getRoundReplay("t-def", "testmap", filters, "game-1", 1)).toEqual(loadedReplay);
+    expect(replayRoundKey("game-1", 1)).toBe("game-1:1");
+    expect(replayRoundKeys(selected.combination)).toContain("game-1:1");
+  });
+
+  it("reports when a round has no exported replay", async () => {
+    const { source } = fixtureSource();
+    await expect(source.getRoundReplay("t-def", "testmap", { roster: "all" }, "game-1", 2))
+      .rejects.toBeInstanceOf(MissingDataError);
   });
 
   it("distinguishes an absent precomputed combination from a request failure", async () => {

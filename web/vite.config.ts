@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
@@ -6,6 +6,77 @@ import { defineConfig } from "vitest/config";
 
 const root = process.cwd();
 const exportDir = resolve(root, process.env.OPHUNTER_EXPORT_DIR ?? "../cache/export/full");
+const cacheDir = resolve(root, process.env.OPHUNTER_CACHE_DIR ?? "../cache");
+
+function localCoachNotes(): Plugin {
+  return {
+    name: "ophunter-local-coach-notes",
+    configureServer(server) {
+      server.middlewares.use("/api/notes", (request, response) => {
+        const url = new URL(request.url ?? "/", "http://localhost");
+        let parts: string[];
+        try {
+          parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+        } catch {
+          response.statusCode = 400;
+          response.end("Bad path");
+          return;
+        }
+        const [team, map] = parts;
+        const roster = url.searchParams.get("roster") ?? "all";
+        const safePart = (value: string | undefined) => Boolean(value && value !== "." && value !== ".." && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/.test(value));
+        if (parts.length !== 2 || !safePart(team) || !safePart(map) || !["all", "current"].includes(roster)) {
+          response.statusCode = 400;
+          response.end("Invalid notes key");
+          return;
+        }
+        const notesRoot = resolve(cacheDir, "notes");
+        const directory = resolve(notesRoot, team!, map!);
+        const file = resolve(directory, `${roster}.json`);
+        if (!directory.startsWith(`${notesRoot}${sep}`) || !file.startsWith(`${directory}${sep}`)) {
+          response.statusCode = 403;
+          response.end("Forbidden");
+          return;
+        }
+        response.setHeader("Content-Type", "application/json; charset=utf-8");
+        if (request.method === "GET") {
+          response.end(existsSync(file) ? readFileSync(file, "utf8") : JSON.stringify({ signal: "", response: "", drop: "", updated_at: "" }));
+          return;
+        }
+        if (request.method !== "PUT") {
+          response.statusCode = 405;
+          response.setHeader("Allow", "GET, PUT");
+          response.end("Method not allowed");
+          return;
+        }
+        let body = "";
+        let tooLarge = false;
+        request.on("data", (chunk: Buffer) => {
+          body += chunk.toString("utf8");
+          if (body.length > 16_384) tooLarge = true;
+        });
+        request.on("end", () => {
+          if (tooLarge) {
+            response.statusCode = 413;
+            response.end("Notes are too large");
+            return;
+          }
+          try {
+            const value = JSON.parse(body) as Record<string, unknown>;
+            const noteText = (key: string) => typeof value[key] === "string" && (value[key] as string).length <= 5000 ? value[key] as string : "";
+            const notes = { signal: noteText("signal"), response: noteText("response"), drop: noteText("drop"), updated_at: new Date().toISOString() };
+            mkdirSync(directory, { recursive: true });
+            writeFileSync(file, JSON.stringify(notes, null, 2), "utf8");
+            response.end(JSON.stringify(notes));
+          } catch {
+            response.statusCode = 400;
+            response.end("Invalid notes document");
+          }
+        });
+      });
+    },
+  };
+}
 
 function localExportFiles(): Plugin {
   return {
@@ -56,7 +127,7 @@ function rejectFullDataInPublic(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [localExportFiles(), react(), rejectFullDataInPublic()],
+  plugins: [localExportFiles(), localCoachNotes(), react(), rejectFullDataInPublic()],
   test: {
     environment: "node",
     restoreMocks: true,

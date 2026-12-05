@@ -1,6 +1,13 @@
 export type SampleLevel = "low" | "medium" | "solid";
 export type RosterFilter = "all" | "current";
 
+export interface CoachNotes {
+  signal: string;
+  response: string;
+  drop: string;
+  updated_at: string;
+}
+
 export interface Share {
   count: number;
   total: number;
@@ -91,8 +98,10 @@ export interface ReplayReferences {
 }
 
 export interface ProfileHeader {
+  team_id: string;
   team_name: string;
   map_name: string;
+  side: string;
   matches: number;
   defense_rounds: number;
   operator_rounds: Share;
@@ -101,6 +110,34 @@ export interface ProfileHeader {
   level: SampleLevel;
   patches: string[];
   warnings: string[];
+  roster: NamedShare[];
+  main_carrier: Carrier | null;
+  filters: ExportFilters;
+}
+
+export interface ExportFilters {
+  since: string | null;
+  until: string | null;
+  patch: string | null;
+  roster: {
+    player_ids: string[];
+    names: string[];
+    as_of: string;
+    min_players: number;
+  } | null;
+}
+
+export interface NamedShare {
+  name: string;
+  share: Share;
+  outside_site?: boolean | null;
+}
+
+export interface Carrier {
+  player_id: string;
+  name: string;
+  share: Share;
+  agents: NamedShare[];
 }
 
 export interface OpeningZone {
@@ -119,12 +156,27 @@ export interface OpeningPhase {
 export interface FirstKillProfile {
   operator_kill: Share;
   carrier_dies_first: Share;
+  other: Share;
+  carrier_deaths: number;
+  death_zones: NamedShare[];
+  death_phases: NamedShare[];
+  operator_kills: number;
+  rounds_with_operator_kill: Share;
+}
+
+export interface EconomyProfile {
+  by_round_type: NamedShare[];
+  origin_deduction: NamedShare[];
+  ends_with_operator: Share;
+  has_it_next_round: Share;
+  could_afford_not_carried_deduction: Share | null;
 }
 
 export interface Profile {
   header: ProfileHeader;
   opening: OpeningPhase[];
   first_kill: FirstKillProfile;
+  economy: EconomyProfile;
 }
 
 export interface ProfileCombination {
@@ -218,4 +270,27 @@ export interface DataSource {
     kind: keyof ReplayReferences,
     index: number,
   ): Promise<Replay>;
+  getRoundReplay(
+    team: string,
+    map: string,
+    filters: ProfileFilters,
+    gameId: string,
+    round: number,
+  ): Promise<Replay>;
+}
+
+export function replayRoundKey(gameId: string, round: number): string {
+  return `${gameId}:${round}`;
+}
+
+export function replayRoundKeys(combination: ProfileCombination): Set<string> {
+  const keys = new Set<string>();
+  for (const references of Object.values(combination.replays)) {
+    for (const path of [...references.matches, ...references.exceptions]) {
+      const file = path.split("/").at(-1);
+      const match = file?.match(/^(.+)-(\d+)\.json$/);
+      if (match) keys.add(replayRoundKey(match[1], Number(match[2])));
+    }
+  }
+  return keys;
 }

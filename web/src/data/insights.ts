@@ -1,0 +1,115 @@
+import type { EvidenceDocument, MapCallout, RoundRow, Share } from "./types";
+
+export type RecencyMetric =
+  | { kind: "opening"; zone: string; share: Share }
+  | { kind: "first-kill"; outcome: "operator_kill" | "carrier_dies_first" | "other"; share: Share };
+
+export interface MapRecency {
+  gameId: string;
+  date: string;
+  count: number;
+  total: number;
+}
+
+export interface OpeningFilter {
+  roundType?: string;
+  carrier?: string;
+  otherCarriers?: string[];
+}
+
+export interface ZoneCount {
+  name: string;
+  count: number;
+  matches?: number;
+  outsideSite: boolean | null;
+  other?: boolean;
+}
+
+export interface KillLine {
+  time: number;
+  start: [number, number] | null;
+  end: [number, number];
+  operator: boolean;
+}
+
+export function combinationRows(rows: RoundRow[], evidence?: EvidenceDocument): RoundRow[] {
+  if (!evidence) return [];
+  return evidence.rounds.flatMap((index) => rows[index] ? [rows[index]] : []);
+}
+
+export function recencyByMap(rows: RoundRow[], metric: RecencyMetric): MapRecency[] | null {
+  const grouped = new Map<string, RoundRow[]>();
+  for (const row of rows) {
+    const eligible = metric.kind === "opening" ? row.opening_zone !== null : row.first_kill !== null;
+    if (!eligible) continue;
+    const group = grouped.get(row.game_id) ?? [];
+    group.push(row);
+    grouped.set(row.game_id, group);
+  }
+  const result = [...grouped].map(([gameId, mapRows]) => ({
+    gameId,
+    date: mapRows.reduce((latest, row) => row.date > latest ? row.date : latest, ""),
+    count: mapRows.filter((row) => metric.kind === "opening"
+      ? row.opening_zone === metric.zone
+      : row.first_kill === metric.outcome).length,
+    total: mapRows.length,
+  })).sort((a, b) => b.date.localeCompare(a.date) || b.gameId.localeCompare(a.gameId));
+  const count = result.reduce((sum, item) => sum + item.count, 0);
+  const total = result.reduce((sum, item) => sum + item.total, 0);
+  if (count !== metric.share.count || total !== metric.share.total) {
+    console.warn("Map-by-map recency does not match the profile share", { expected: metric.share, count, total });
+    return null;
+  }
+  return result;
+}
+
+export function openingCounts(rows: RoundRow[], filter: OpeningFilter = {}): { total: number; zones: ZoneCount[] } {
+  const eligible = rows.filter((row) => {
+    if (row.opening_zone === null) return false;
+    if (filter.roundType && row.round_type !== filter.roundType) return false;
+    if (filter.carrier === "others") return Boolean(row.carrier && !filter.otherCarriers?.includes(row.carrier));
+    if (filter.carrier && row.carrier !== filter.carrier) return false;
+    return true;
+  });
+  const counts = new Map<string, { count: number; games: Set<string> }>();
+  for (const row of eligible) {
+    const zone = counts.get(row.opening_zone!) ?? { count: 0, games: new Set<string>() };
+    zone.count += 1;
+    zone.games.add(row.game_id);
+    counts.set(row.opening_zone!, zone);
+  }
+  return {
+    total: eligible.length,
+    zones: [...counts].map(([name, zone]) => ({ name, count: zone.count, matches: zone.games.size, outsideSite: null })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+  };
+}
+
+export function zonesWithOther(zones: Array<{ name: string; share: Share; outside_site?: boolean | null }>, total: number): ZoneCount[] {
+  const mapped: ZoneCount[] = zones.filter((zone) => zone.name.toLowerCase() !== "unknown").map((zone) => ({
+    name: zone.name,
+    count: zone.share.count,
+    outsideSite: zone.outside_site ?? null,
+  }));
+  const represented = mapped.reduce((sum, zone) => sum + zone.count, 0);
+  if (represented < total) mapped.push({ name: "Other zones", count: total - represented, outsideSite: null, other: true });
+  return mapped;
+}
+
+export function mapCrop(callouts: MapCallout[], margin = 0.03): { x: number; y: number; width: number; height: number } {
+  if (!callouts.length) return { x: 0, y: 0, width: 1, height: 1 };
+  const us = callouts.map((point) => point.u);
+  const vs = callouts.map((point) => point.v);
+  const minU = Math.min(...us);
+  const maxU = Math.max(...us);
+  const minV = Math.min(...vs);
+  const maxV = Math.max(...vs);
+  const width = Math.max(maxU - minU, 0.1);
+  const height = Math.max(maxV - minV, 0.1);
+  return { x: minU - width * margin, y: minV - height * margin, width: width * (1 + margin * 2), height: height * (1 + margin * 2) };
+}
+
+export function killLines(events: Array<{ t: number; kind: string; detail: string | null; at: [number, number] | null; from_at: [number, number] | null }>, time: number): KillLine[] {
+  return events.flatMap((event) => event.kind === "kill" && event.at && event.t <= time
+    ? [{ time: event.t, start: event.from_at, end: event.at, operator: event.detail === "operator" }]
+    : []);
+}

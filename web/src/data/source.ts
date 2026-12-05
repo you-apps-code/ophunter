@@ -9,6 +9,7 @@ import type {
   TeamMapDocument,
   TeamSummary,
 } from "./types";
+import { replayRoundKey } from "./types";
 
 const DATA_ROOT = "/data";
 
@@ -101,6 +102,19 @@ export function createDataSource(fetcher: typeof fetch = fetch): DataSource {
       const selected = await getProfile(team, map, filters);
       const path = selected.combination.replays[pattern]?.[kind][index];
       if (!path) throw new MissingDataError(`No ${kind} replay example for ${pattern}`);
+      return readJson<Replay>(path);
+    },
+    async getRoundReplay(team, map, filters, gameId, round): Promise<Replay> {
+      const selected = await getProfile(team, map, filters);
+      const key = replayRoundKey(gameId, round);
+      const path = Object.values(selected.combination.replays)
+        .flatMap((references) => [...references.matches, ...references.exceptions])
+        .find((reference) => {
+          const file = reference.split("/").at(-1);
+          const match = file?.match(/^(.+)-(\d+)\.json$/);
+          return match && replayRoundKey(match[1], Number(match[2])) === key;
+        });
+      if (!path) throw new MissingDataError(`No replay exported for ${key}`);
       return readJson<Replay>(path);
     },
   };
