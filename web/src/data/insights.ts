@@ -232,3 +232,51 @@ export function sumRecency(lists: Array<MapRecency[] | null>): MapRecency[] | nu
   }
   return [...byGame.values()].sort((a, b) => b.date.localeCompare(a.date) || b.gameId.localeCompare(a.gameId));
 }
+
+export interface Spot {
+  /** The zone's name, or "tied" for zones tied at the cut that share one row. */
+  key: string;
+  zones: string[];
+  /** Rounds in each of its zones. */
+  each: number;
+  /** Rounds in all of its zones. */
+  count: number;
+  group: boolean;
+  tiedForFirst: boolean;
+}
+
+export interface SpotList {
+  total: number;
+  spots: Spot[];
+  /** Rounds and zones left out of the spots. */
+  other: { count: number; zones: number };
+  zones: number;
+}
+
+export const TIED_SPOT = "tied";
+
+/**
+ * The top zones of a set of rounds, never picking among tied zones at random: zones tied at the cut
+ * get their own rows when they all fit in `size` rows, and otherwise share one row.
+ */
+export function spotList(points: Array<{ zone: string }>, size = 3): SpotList {
+  const counts = new Map<string, number>();
+  for (const point of points) counts.set(point.zone, (counts.get(point.zone) ?? 0) + 1);
+  const ranked = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)! || a.localeCompare(b));
+  const cut = ranked.length > size ? counts.get(ranked[size - 1])! : 0;
+  const above = ranked.filter((zone) => counts.get(zone)! > cut);
+  const atCut = cut ? ranked.filter((zone) => counts.get(zone) === cut) : [];
+  const fits = ranked.length <= size || above.length + atCut.length <= size;
+  const singles = (ranked.length <= size ? ranked : fits ? [...above, ...atCut] : above);
+  const top = singles.length ? counts.get(singles[0])! : 0;
+  const leaders = singles.filter((zone) => counts.get(zone) === top).length;
+  const spots: Spot[] = singles.map((zone) => ({ key: zone, zones: [zone], each: counts.get(zone)!, count: counts.get(zone)!, group: false, tiedForFirst: leaders > 1 && counts.get(zone) === top }));
+  if (!fits) spots.push({ key: TIED_SPOT, zones: atCut, each: cut, count: cut * atCut.length, group: true, tiedForFirst: !singles.length });
+  const listed = new Set(spots.flatMap((spot) => spot.zones));
+  return {
+    total: points.length,
+    spots,
+    other: { count: points.filter((point) => !listed.has(point.zone)).length, zones: ranked.length - listed.size },
+    zones: ranked.length,
+  };
+}

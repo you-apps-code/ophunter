@@ -251,25 +251,38 @@ describe("Proposal 3 coach dashboard", () => {
     fireEvent.click(phase);
     await waitFor(() => expect(window.location.search).toContain("phase=20-40s"));
     expect(phase.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByText(/one round's most-held carrier position/)).toBeTruthy();
+    expect(screen.getByText(/Dot = one round, where the carrier spent most of the phase/)).toBeTruthy();
   });
 
-  it("filters 0–20 second positions by buy type", async () => {
+  it("splits positions by buy type with counts and disables empty splits", async () => {
     window.history.replaceState(null, "", "/positions?team=t-def&map=testmap");
     renderDashboard();
-    fireEvent.click(await screen.findByRole("button", { name: "Full buy" }));
+    const fullBuy = await screen.findByRole("button", { name: "Full buy 2" });
+    expect((screen.getByRole("button", { name: "Eco 0" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(fullBuy);
     await waitFor(() => expect(window.location.search).toContain("buy=full"));
-    expect(screen.getByText(/Showing \d+ of \d+ positioned rounds in this phase/)).toBeTruthy();
+    expect(screen.getByText("Showing 2 of 2 rounds in this phase.")).toBeTruthy();
   });
 
-  it("filters later-phase positions by buy type and renders per-round dots", async () => {
+  it("shows the selected spot's rounds on the map and match by match, and opens a round", async () => {
     window.history.replaceState(null, "", "/positions?team=t-def&map=testmap");
     renderDashboard();
-    fireEvent.click(await screen.findByRole("tab", { name: "20–40 s" }));
-    fireEvent.click(screen.getByRole("button", { name: "Full buy" }));
-    await waitFor(() => expect(window.location.search).toContain("phase=20-40s"));
-    expect(window.location.search).toContain("buy=full");
-    expect(screen.getByRole("img", { name: /Round 1 position where the carrier spent most time/ })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "MATCH BY MATCH · NEWEST FIRST" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Round \d+ vs /, hidden: false }).length).toBeGreaterThan(0);
+    const spots = screen.getAllByRole("button", { pressed: true }).filter((button) => button.classList.contains("oh-spot-row"));
+    expect(spots).toHaveLength(1);
+    expect(screen.getByText(/On site or behind it\.|Outside the site, toward the attackers\./)).toBeTruthy();
+    const squares = document.querySelectorAll(".oh-match-grid-cells button");
+    expect(squares).toHaveLength(2);
+    expect(document.querySelectorAll(".oh-match-grid-cells button.is-hit")).toHaveLength(1);
+    expect(document.querySelectorAll(".oh-map-round-point")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Show all rounds/ }));
+    await waitFor(() => expect(window.location.search).toContain("rounds=all"));
+    expect(document.querySelectorAll(".oh-map-round-point")).toHaveLength(2);
+    expect(document.querySelectorAll(".oh-map-round-point.is-dim")).toHaveLength(1);
+    fireEvent.click(squares[0]);
+    await waitFor(() => expect(window.location.pathname).toBe("/rounds"));
+    expect(window.location.search).toContain("round=");
   });
 
   it("filters evidence matches and loads the selected replay", async () => {

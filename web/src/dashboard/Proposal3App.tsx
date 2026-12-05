@@ -2,12 +2,13 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import type { KeyboardEvent, ReactNode } from "react";
 import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router";
 import { dataSource } from "../data/source";
-import { combinationRows, mapCrop, openingCounts, phaseRows, recencyByMap, recentHalf, sumRecency, zoneSpread, zonesWithOther } from "../data/insights";
+import { combinationRows, mapCrop, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneSpread, zonesWithOther } from "../data/insights";
+import type { MapRecency, PhaseRound, Spot, SpotList } from "../data/insights";
 import type { RecencyMetric } from "../data/insights";
 import { loadNotes, saveNotes } from "../data/notes";
 import { filterOpponents, monthsSince, opponentOptions, STALE_MONTHS } from "../data/opponents";
 import type { OpponentOption } from "../data/opponents";
-import type { CoachNotes, DataSource, MapDocument, OpeningZone, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
+import type { CoachNotes, DataSource, MapDocument, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
 import { combinationKey, replayRoundKey, replayRoundKeys } from "../data/types";
 import { DashboardReplayPlayer } from "./components/DashboardReplayPlayer";
 import { useMinimapBounds } from "./components/useMinimapBounds";
@@ -140,9 +141,6 @@ function DashboardLayout({ source }: { source: DataSource }) {
     navigate({ pathname: "/rounds", search: next.toString() ? `?${next}` : "" });
   }, [navigate, query]);
   const value: DashboardContextValue = { source, teams, maps, teamId, mapName: activeMap, roster, period, patch, profileFilters, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
-  const periodLabel = period === "all" ? "All time" : `Last ${period === "6m" ? "6" : "3"} months`;
-  const patchLabel = patch === "latest" && profileState.kind === "ready" ? `Patch ${profileState.selected.document.filter_values.patch.latest ?? "n/a"}` : patch === "latest" ? "Latest patch" : "All patches";
-  const onBriefing = location.pathname === "/briefing";
   const sectionsLocked = onLanding && !(teamId && mapName);
   return <DashboardContext.Provider value={value}>
     <div className="oh-app">
@@ -153,8 +151,8 @@ function DashboardLayout({ source }: { source: DataSource }) {
             ? <span key={section.path} className="oh-nav-link is-locked" aria-disabled="true">{section.label}</span>
             : <NavLink key={section.path} to={href(section.path)} className={({ isActive }) => isActive ? "oh-nav-link is-active" : "oh-nav-link"}>{section.label}</NavLink>)}
         </nav>
-        {onLanding ? sectionsLocked && <p className="oh-header-hint">Pick an opponent and a map to open the sections</p> : onBriefing ? <Link className="oh-versus" to={href("/")}><strong>VS</strong> {team?.team_name ?? "CHOOSE OPPONENT"} · {activeMap ? mapLabel(activeMap) : "MAP"}<span aria-hidden="true">⌄</span></Link>
-          : <div className="oh-context-chip">{team?.team_name ?? "No opponent"} · {activeMap ? mapLabel(activeMap) : "No map"} · {roster === "current" ? "Current roster" : "All rounds"} · {periodLabel} · {patchLabel}</div>}
+        {onLanding ? sectionsLocked && <p className="oh-header-hint">Pick an opponent and a map to open the sections</p>
+          : <Link className="oh-versus" to={href("/")}><strong>VS</strong> {team?.team_name ?? "CHOOSE OPPONENT"} · {activeMap ? mapLabel(activeMap) : "MAP"}<span aria-hidden="true">⌄</span></Link>}
       </header>
       <main className="oh-main" id="main-content">
         {catalog === "loading" && <StateMessage title="Loading scouting data" message="Reading the local export…" />}
@@ -350,7 +348,7 @@ function Fraction({ share }: { share: Share | null | undefined }) {
 }
 
 function BriefingPage() {
-  const { href, search, updateQuery, updateQueries, roster, period, patch } = useDashboard();
+  const { href, search, updateQueries } = useDashboard();
   return <ProfileGate>{(selected, map) => {
     const { profile } = selected.combination;
     const { header } = profile;
@@ -382,27 +380,15 @@ function BriefingPage() {
     const onlyFullBuys = Boolean(fullBuy?.share.count) && otherWithOp === 0;
     const keptAlways = profile.economy.has_it_next_round.total > 0 && profile.economy.has_it_next_round.count === profile.economy.has_it_next_round.total;
     const fk = profile.first_kill;
-    const filterValues = selected.document.filter_values;
-    const warnings = visibleWarnings(selected, { roster, period, patch });
-    const activeFilters = [roster === "current" ? "Current roster" : "", period === "all" ? "" : `Last ${period === "6m" ? "6" : "3"} months`, patch === "latest" ? `Patch ${filterValues.patch.latest ?? "n/a"}` : ""].filter(Boolean);
-    const filters = <FilterPopover label={`Filters · ${activeFilters.length ? activeFilters.join(" · ") : "none"}`}>
-      <label>Roster<select aria-label="Roster filter" value={roster} onChange={(event) => updateQuery("roster", event.target.value === "all" ? "" : event.target.value)}><option value="all">All rounds</option><option value="current">Current roster</option></select></label>
-      <label>Period<select aria-label="Period filter" value={period} onChange={(event) => updateQuery("period", event.target.value === "all" ? "" : event.target.value)}><option value="all">All time</option><option value="3m">Last 3 months · {filterValues.period["3m"]?.since ?? "—"} — {filterValues.period["3m"]?.until ?? "—"}</option><option value="6m">Last 6 months · {filterValues.period["6m"]?.since ?? "—"} — {filterValues.period["6m"]?.until ?? "—"}</option></select></label>
-      <label>Patch<select aria-label="Patch filter" value={patch} onChange={(event) => updateQuery("patch", event.target.value === "all" ? "" : event.target.value)}><option value="all">All patches</option><option value="latest" disabled={!filterValues.patch.latest}>Latest major patch {filterValues.patch.latest ?? "unavailable"}</option></select></label>
-      <button className="oh-button" type="button" disabled={!activeFilters.length} onClick={() => updateQueries({ roster: "", period: "", patch: "" })}>Reset filters</button>
-    </FilterPopover>;
+    const opKeys = new Set(opRows.map((row) => `${row.game_id}:${row.number}`));
+    const phasePoints = phaseData.filter((item) => opKeys.has(`${item.row.game_id}:${item.row.number}`));
+    const spots = share && phasePoints.length === share.total ? spotList(phasePoints) : null;
+    const spreadParts = spots ? spotParts(spots) : share ? zonesWithOther(phase?.zones ?? [], share.total).map((item) => ({ name: item.name, count: item.count, other: Boolean(item.other) })) : [];
+    const mapZones = spots ? spots.spots.filter((spot) => !spot.group).map((spot) => phase?.zones.find((item) => item.name === spot.key) ?? { name: spot.key, share: makeShare(spot.count, spots.total, header.level), outside_site: map.callouts.find((point) => point.name === spot.key)?.outside_site ?? false }) : phase?.zones ?? [];
+    const mapCount = mapZones.reduce((sum, item) => sum + item.share.count, 0);
     return <div className="oh-page oh-briefing-page">
-      <section className="oh-sample-strip" aria-label="Sample">
-        <SampleBadge level={header.level} />
-        <span><strong>{header.matches}</strong> {header.matches === 1 ? "match" : "matches"} · <strong>{header.defense_rounds}</strong> defense rounds</span>
-        <span>{header.first_date ? formatDate(header.first_date) : "—"} – {header.last_date ? formatDate(header.last_date) : "—"}{header.patches.length ? ` · patches ${header.patches[0]}${header.patches.length > 1 ? `–${header.patches.at(-1)}` : ""}` : ""}</span>
-        {header.main_carrier && <span>Main carrier <strong>{header.main_carrier.name}</strong>{header.main_carrier.agents[0] ? ` · ${mapLabel(header.main_carrier.agents[0].name)}` : ""} · <Fraction share={header.main_carrier.share} /></span>}
-        <div className="oh-strip-filter">{filters}</div>
-      </section>
-      {warnings.length > 0 && <section className="oh-sample-warning" aria-label="Sample warning">
-        <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2l8.5 15h-17z" /><path d="M10 8v4M10 14.5v.5" /></svg>
-        <p>{warnings.join(" ")}</p>
-      </section>}
+      <SampleStrip selected={selected} />
+      <SampleWarning selected={selected} />
       {header.operator_rounds.count === 0 ? <StateMessage title="No Operator rounds in this sample" message="There are no defensive rounds with the Operator for this roster and map, so no Operator patterns can be reported." /> : <>
       <div className="oh-call-layout">
         <section className="oh-call-card"><div className="oh-call-top"><p className="oh-kicker">THE CALL · DEFENSE</p><SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases.map((value) => ({ value, label: phaseLabels[value] ?? value }))} onChange={(value) => updateQueries({ phase: value, spot: "" })} /></div>
@@ -421,14 +407,14 @@ function BriefingPage() {
               : spread && tied && spread.zones === leaders.length ? `Splits evenly between ${leaderNames.join(" and ")}: ${share.count} of ${share.total} ${copy.unit} each.`
                 : spread ? `Spreads over ${spread.zones} zones. ${tied ? `${leaderNames.join(" and ")} tie as the most common: ${share.count} of ${share.total} ${copy.unit} each.` : `${zone.name} is the most common: ${share.count} of ${share.total} ${copy.unit}.`}`
                   : `Its top ${phase!.zones.length} spots cover ${topCount} of ${share.total} ${copy.unit}.`}</p>
-            <ZoneSpreadBar zones={phase!.zones} total={share.total} />
+            <ZoneSpreadBar parts={spreadParts} total={share.total} />
             {recent && <p className="oh-call-note"><strong>{recent.count} of the {recent.total}</strong>{tied ? ` rounds in ${listWords(leaderNames)}` : ""} come from the {recent.recentMatches} most recent of {recent.matches} matches. <Link to={href("/positions", { phase: phase!.phase })}>See match by match →</Link></p>}
             {phase!.phase === "20-40s" && holds && <p className="oh-call-note">Holds its 0–20 s spot until 40 s in <MetricLink href={shareEvidenceHref(holds, href)}><Fraction share={holds} /></MetricLink> rounds.</p>}
           </> : <p className="oh-call-summary">No Operator position was recorded in this phase.</p>}
           <div className="oh-call-actions"><Link className="oh-button oh-button-primary" to={href("/positions", { phase: phase?.phase })}>Open the map →</Link>{tied ? leaders.map((item) => <Link key={item.name} className="oh-button" to={href("/rounds", { pattern: item.share.pattern, round: undefined })}>See the {item.share.count} {item.share.count === 1 ? "round" : "rounds"} in {item.name}</Link>)
             : <Link className="oh-button" to={href("/rounds", { pattern: share?.pattern, round: undefined })}>See the {share?.count ?? 0} {share?.count === 1 ? "round" : "rounds"}</Link>}</div>
         </section>
-        <TacticalMap map={map} zones={phase?.zones ?? []} selected={tied ? leaderNames : zone?.name} title={`${mapLabel(map.map_name)} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} footnote={share && topCount < share.total ? `Other zones: ${share.total - topCount} of ${share.total} (not on the map)` : undefined} />
+        <TacticalMap map={map} zones={mapZones} selected={tied ? leaderNames : zone?.name} title={`${mapLabel(map.map_name)} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} footnote={share && mapCount < share.total ? `Not on the map: ${share.total - mapCount} of ${share.total} rounds, in smaller or tied zones` : undefined} />
       </div>
       <section className="oh-reads"><div className="oh-section-head"><div><p className="oh-kicker">COACH READOUT</p><h2>THREE READS FOR THE IGL</h2></div><span>Every figure is rounds/total. Click one to see its rounds.</span></div><div className="oh-read-grid">
         <ReadCard label="POSITION" tone="position" href={href("/positions")} sample={outside}
@@ -456,6 +442,38 @@ function visibleWarnings(selected: SelectedProfile, filters: ProfileFilters): st
   return header.warnings.filter((warning) => !warning.startsWith("Mixed major patches") && !(sameRoster && warning.startsWith("Mixed rosters")));
 }
 
+function ProfileFilterMenu({ selected }: { selected: SelectedProfile }) {
+  const { roster, period, patch, updateQuery, updateQueries } = useDashboard();
+  const filterValues = selected.document.filter_values;
+  const activeFilters = [roster === "current" ? "Current roster" : "", period === "all" ? "" : `Last ${period === "6m" ? "6" : "3"} months`, patch === "latest" ? `Patch ${filterValues.patch.latest ?? "n/a"}` : ""].filter(Boolean);
+  return <FilterPopover label={`Filters · ${activeFilters.length ? activeFilters.join(" · ") : "none"}`}>
+    <label>Roster<select aria-label="Roster filter" value={roster} onChange={(event) => updateQuery("roster", event.target.value === "all" ? "" : event.target.value)}><option value="all">All rounds</option><option value="current">Current roster</option></select></label>
+    <label>Period<select aria-label="Period filter" value={period} onChange={(event) => updateQuery("period", event.target.value === "all" ? "" : event.target.value)}><option value="all">All time</option><option value="3m">Last 3 months · {filterValues.period["3m"]?.since ?? "—"} — {filterValues.period["3m"]?.until ?? "—"}</option><option value="6m">Last 6 months · {filterValues.period["6m"]?.since ?? "—"} — {filterValues.period["6m"]?.until ?? "—"}</option></select></label>
+    <label>Patch<select aria-label="Patch filter" value={patch} onChange={(event) => updateQuery("patch", event.target.value === "all" ? "" : event.target.value)}><option value="all">All patches</option><option value="latest" disabled={!filterValues.patch.latest}>Latest major patch {filterValues.patch.latest ?? "unavailable"}</option></select></label>
+    <button className="oh-button" type="button" disabled={!activeFilters.length} onClick={() => updateQueries({ roster: "", period: "", patch: "" })}>Reset filters</button>
+  </FilterPopover>;
+}
+
+function SampleStrip({ selected }: { selected: SelectedProfile }) {
+  const { header } = selected.combination.profile;
+  return <section className="oh-sample-strip" aria-label="Sample">
+    <SampleBadge level={header.level} />
+    <span><strong>{header.matches}</strong> {header.matches === 1 ? "match" : "matches"} · <strong>{header.defense_rounds}</strong> defense rounds</span>
+    <span>{header.first_date ? formatDate(header.first_date) : "—"} – {header.last_date ? formatDate(header.last_date) : "—"}{header.patches.length ? ` · patches ${header.patches[0]}${header.patches.length > 1 ? `–${header.patches.at(-1)}` : ""}` : ""}</span>
+    {header.main_carrier && <span>Main carrier <strong>{header.main_carrier.name}</strong>{header.main_carrier.agents[0] ? ` · ${mapLabel(header.main_carrier.agents[0].name)}` : ""} · <Fraction share={header.main_carrier.share} /></span>}
+    <div className="oh-strip-filter"><ProfileFilterMenu selected={selected} /></div>
+  </section>;
+}
+
+function SampleWarning({ selected }: { selected: SelectedProfile }) {
+  const { roster, period, patch } = useDashboard();
+  const warnings = visibleWarnings(selected, { roster, period, patch });
+  return warnings.length ? <section className="oh-sample-warning" aria-label="Sample warning">
+    <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2l8.5 15h-17z" /><path d="M10 8v4M10 14.5v.5" /></svg>
+    <p>{warnings.join(" ")}</p>
+  </section> : null;
+}
+
 function FilterPopover({ label, children }: { label: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
@@ -473,11 +491,17 @@ function FilterPopover({ label, children }: { label: string; children: ReactNode
   </details>;
 }
 
-function ZoneSpreadBar({ zones, total }: { zones: OpeningZone[]; total: number }) {
-  const parts = zonesWithOther(zones, total);
+function spotParts(list: SpotList): Array<{ name: string; count: number; other: boolean }> {
+  return [
+    ...list.spots.map((spot) => ({ name: spot.group ? `${spot.zones.length} zones tied · ${spot.each} each` : spot.key, count: spot.count, other: false })),
+    ...(list.other.count ? [{ name: "Other zones", count: list.other.count, other: true }] : []),
+  ];
+}
+
+function ZoneSpreadBar({ parts, total }: { parts: Array<{ name: string; count: number; other: boolean }>; total: number }) {
   return <div className="oh-zone-spread">
-    <div className="oh-zone-spread-bar" role="img" aria-label={`${parts.map((item) => `${item.name} ${item.count}`).join(", ")} of ${total} rounds`}>{parts.map((item, index) => <span key={item.name} className={item.other ? "is-other" : `is-rank-${index}`} style={{ flex: item.count }} />)}</div>
-    <div className="oh-zone-spread-legend">{parts.map((item, index) => <span key={item.name}><i className={item.other ? "is-other" : `is-rank-${index}`} />{item.name} <strong>{item.count}</strong></span>)}</div>
+    <div className="oh-zone-spread-bar" role="img" aria-label={`${parts.map((item) => `${item.name} ${item.count}`).join(", ")} of ${total} rounds`}>{parts.map((item, index) => <span key={item.name} className={item.other ? "is-other" : `is-rank-${Math.min(index, 2)}`} style={{ flex: item.count }} />)}</div>
+    <div className="oh-zone-spread-legend">{parts.map((item, index) => <span key={item.name}><i className={item.other ? "is-other" : `is-rank-${Math.min(index, 2)}`} />{item.name} <strong>{item.count}</strong></span>)}</div>
   </div>;
 }
 
@@ -497,17 +521,15 @@ function SegmentedControl({ label, value, options, onChange }: { label: string; 
   return <div className="oh-segmented" role="tablist" aria-label={label}>{options.map((item) => <button key={item.value} type="button" role="tab" aria-selected={value === item.value} onClick={() => onChange(item.value)}>{item.label}</button>)}</div>;
 }
 
-function TacticalMap({ map, zones, selected, deaths = false, title, onSelect, points = [], footnote }: { map: MapDocument; zones: Array<{ name: string; share?: Share; outside_site?: boolean }>; selected?: string | string[]; deaths?: boolean; title?: string; onSelect?(name: string): void; points?: Array<{ index: number; row: RoundRow; u: number | null; v: number | null }>; footnote?: string }) {
+function TacticalMap({ map, zones, selected, deaths = false, title, onSelect, points = [], footnote, onOpenPoint, action, aside }: { map: MapDocument; zones: Array<{ name: string; share?: Share; outside_site?: boolean }>; selected?: string | string[]; deaths?: boolean; title?: string; onSelect?(name: string): void; points?: Array<{ index: number; row: RoundRow; u: number | null; v: number | null; dim?: boolean }>; footnote?: string; onOpenPoint?(row: RoundRow): void; action?: ReactNode; aside?: ReactNode }) {
   const imageBounds = useMinimapBounds(map.minimap);
   const crop = mapCrop(map.callouts, 0.03, imageBounds ?? undefined);
   const viewBox = `${crop.x * 1000} ${crop.y * 1000} ${crop.width * 1000} ${crop.height * 1000}`;
   const max = Math.max(...zones.map((zone) => zone.share?.count ?? 0), 1);
-  return <section className={`oh-map-card${deaths ? " is-deaths" : ""}`} aria-label={title ?? `${map.map_name} tactical map`}>
-    <div className="oh-map-title"><strong>{title ?? map.map_name}</strong><span>{deaths ? "CARRIER DEATHS" : "OPERATOR POSITIONS"}</span></div>
+  return <section className={`oh-map-card${deaths ? " is-deaths" : ""}${aside ? " has-aside" : ""}`} aria-label={title ?? `${map.map_name} tactical map`}>
+    <div className="oh-map-title"><strong>{title ?? map.map_name}</strong>{action ?? <span>{deaths ? "CARRIER DEATHS" : "OPERATOR POSITIONS"}</span>}</div>
+    <div className="oh-map-body"><div className="oh-map-canvas">
     <svg role="img" aria-label={`${map.map_name} position map`} viewBox={viewBox} preserveAspectRatio="xMidYMid meet">
-      <defs><radialGradient id="map-halo"><stop stopColor="var(--oh-purple)" stopOpacity=".28" /><stop offset="1" stopColor="var(--oh-purple)" stopOpacity="0" /></radialGradient></defs>
-      <rect x={crop.x * 1000} y={crop.y * 1000} width={crop.width * 1000} height={crop.height * 1000} fill="var(--oh-map-bg)" />
-      <ellipse cx={(crop.x + crop.width * .72) * 1000} cy={(crop.y + crop.height * .58) * 1000} rx={crop.width * 520} ry={crop.height * 520} fill="url(#map-halo)" />
       {map.minimap && <image href={`/data/${map.minimap}`} x="0" y="0" width="1000" height="1000" preserveAspectRatio="none" opacity=".65" />}
       {map.callouts.map((point) => <g key={point.name}>{/^[ABC] Site$/i.test(point.name) && <text className="oh-map-site-letter" x={point.u * 1000 - 20} y={point.v * 1000 + 20}>{point.name[0]}</text>}<circle cx={point.u * 1000} cy={point.v * 1000} r="5" fill="var(--oh-callout-dot)" />{!zones.some((zone) => zone.share && zone.name === point.name) && <text x={point.u * 1000 + 8} y={point.v * 1000 + 4}>{point.name}</text>}</g>)}
       {zones.filter((zone) => zone.share && zone.name.toLowerCase() !== "unknown").map((zone) => {
@@ -517,9 +539,10 @@ function TacticalMap({ map, zones, selected, deaths = false, title, onSelect, po
         const className = `${deaths ? "oh-map-death" : "oh-map-point"}${zone.outside_site ? " is-outside" : ""}${(Array.isArray(selected) ? selected.includes(zone.name) : selected === zone.name) ? " is-selected" : ""}`;
         return <g className={className} key={zone.name} role={onSelect ? "button" : undefined} tabIndex={onSelect ? 0 : undefined} aria-label={`${zone.name}, ${zone.share?.count} of ${zone.share?.total} rounds`} aria-pressed={onSelect ? selected === zone.name : undefined} onClick={onSelect ? () => onSelect(zone.name) : undefined} onKeyDown={onSelect ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(zone.name); } } : undefined}><circle cx={point.u * 1000} cy={point.v * 1000} r={radius} /><text className="oh-map-point-count" x={point.u * 1000} y={point.v * 1000 + 5} textAnchor="middle">{zone.share?.count}</text><text className="oh-map-point-label" x={point.u * 1000} y={point.v * 1000 + radius + 16} textAnchor="middle">{zone.name}</text></g>;
       })}
-      {points.filter((point) => point.u !== null && point.v !== null).map((point) => <circle className="oh-map-round-point" key={`${point.row.game_id}-${point.row.number}-${point.index}`} cx={point.u! * 1000} cy={point.v! * 1000} r="8" role="img" aria-label={`Round ${point.row.number} position where the carrier spent most time`} />)}
+      {points.filter((point) => point.u !== null && point.v !== null).map((point) => <circle className={`oh-map-round-point${point.dim ? " is-dim" : ""}`} key={`${point.row.game_id}-${point.row.number}-${point.index}`} cx={point.u! * 1000} cy={point.v! * 1000} r="9" role={onOpenPoint ? "button" : "img"} tabIndex={onOpenPoint ? 0 : undefined} aria-label={`Round ${point.row.number} vs ${point.row.rival}, ${formatDate(point.row.date)}`} onClick={onOpenPoint ? () => onOpenPoint(point.row) : undefined} onKeyDown={onOpenPoint ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenPoint(point.row); } } : undefined}><title>{`R${point.row.number} vs ${point.row.rival} · ${formatDate(point.row.date)}`}</title></circle>)}
     </svg>
-    <p className={`oh-map-legend${points.length ? " has-round-points" : ""}`}><span className="oh-legend-dot" /> {deaths ? "Carrier death position" : points.length ? "Dot = one round's most-held carrier position · not view direction" : "Observed player position · not view direction"}{footnote && <span className="oh-map-footnote">{footnote}</span>}</p>
+    </div>{aside}</div>
+    <p className={`oh-map-legend${points.length ? " has-round-points" : ""}`}><span className="oh-legend-dot" /> {deaths ? "Carrier death position" : points.length ? `Dot = one round, where the carrier spent most of the phase${onOpenPoint ? " · click to open it" : ""} · not view direction` : "Observed player position · not view direction"}{footnote && <span className="oh-map-footnote">{footnote}</span>}</p>
   </section>;
 }
 
@@ -536,88 +559,113 @@ function DeductionNote({ share, children }: { share: Share; children: ReactNode 
   return <div className="oh-deduction"><span aria-hidden="true">△</span><p><strong>DEDUCTION</strong> · {children} <Link to={shareEvidenceHref(share, useDashboard().href) ?? "/rounds"}>Review rounds →</Link></p></div>;
 }
 
+const OTHER_SPOT = "other";
+const buyFilters = [{ value: "full", label: "Full buy" }, { value: "force", label: "Forced" }, { value: "eco", label: "Eco" }, { value: "pistol", label: "Pistol" }];
+
 function PositionsPage() {
   const { search, updateQuery, updateQueries, href, openRound } = useDashboard();
   const phaseQuery = search.get("phase") ?? "0-20s";
   const filterType = search.get("buy") ?? "";
   const filterCarrier = search.get("carrier") ?? "";
-  const selectedZone = search.get("spot") ?? "";
+  const spotQuery = search.get("spot") ?? "";
+  const showAll = search.get("rounds") === "all";
   return <ProfileGate>{(selected, map) => {
     const profile = selected.combination.profile;
     const phase = profile.opening.find((item) => item.phase === phaseQuery) ?? profile.opening[0];
-    const profileRows = combinationRows(selected.document.rows, selected.combination.evidence["header.operator_rounds"]);
     const phaseName = phase?.phase ?? "0-20s";
-    const phasePoints = phaseRows(selected.document.rows, selected.combination.positions, phaseName);
-    const openingPhase = phaseName === "0-20s";
+    const profileRows = combinationRows(selected.document.rows, selected.combination.evidence["header.operator_rounds"]);
+    const opKeys = new Set(profileRows.map((row) => `${row.game_id}:${row.number}`));
+    const phasePoints = phaseRows(selected.document.rows, selected.combination.positions, phaseName).filter((item) => opKeys.has(`${item.row.game_id}:${item.row.number}`));
     const carrierCounts = new Map<string, number>();
-    for (const row of profileRows) if (row.carrier) carrierCounts.set(row.carrier, (carrierCounts.get(row.carrier) ?? 0) + 1);
-    const carrierNames = [...carrierCounts].sort((a, b) => b[1] - a[1] || alphabetical.compare(a[0], b[0])).map(([name]) => name);
-    const topCarriers = carrierNames.slice(0, 2);
-    const filteredPhasePoints = phasePoints.filter(({ row }) => {
-      const selectedCarrier = !filterCarrier || (filterCarrier === "others" ? Boolean(row.carrier && !topCarriers.includes(row.carrier)) : row.carrier === filterCarrier);
-      return (!filterType || row.round_type === filterType) && selectedCarrier;
-    });
-    const counts = openingPhase
-      ? openingCounts(profileRows, { roundType: filterType || undefined, carrier: filterCarrier || undefined, otherCarriers: topCarriers })
-      : (() => {
-        const byZone = new Map<string, Set<string>>();
-        for (const item of filteredPhasePoints) byZone.set(item.zone, new Set([...(byZone.get(item.zone) ?? []), item.row.game_id]));
-        const zones = [...byZone].map(([name, matches]) => ({ name, count: filteredPhasePoints.filter((item) => item.zone === name).length, matches: matches.size, outsideSite: map.callouts.find((callout) => callout.name === name)?.outside_site ?? false })).sort((a, b) => b.count - a.count || alphabetical.compare(a.name, b.name));
-        return { total: filteredPhasePoints.length, zones };
-      })();
-    const zones = (filterType || filterCarrier)
-      ? counts.zones.slice(0, 3).map((zone) => ({ name: zone.name, share: makeShare(zone.count, counts.total, profile.header.level, undefined, zone.matches), outside_site: zone.outsideSite ?? map.callouts.find((point) => point.name === zone.name)?.outside_site ?? false }))
-      : phase?.zones ?? [];
-    const zoneTotal = (filterType || filterCarrier) ? counts.total : zones[0]?.share.total ?? 0;
-    const outsideShare = filterType || filterCarrier
-      ? { count: filteredPhasePoints.filter((item) => map.callouts.find((point) => point.name === item.zone)?.outside_site).length, total: filteredPhasePoints.length }
-      : phase?.outside_site;
-    const zoneCounts: Array<{ name: string; share: Share; outside_site?: boolean; other?: boolean }> = (filterType || filterCarrier)
-      ? [...zones, ...(counts.zones.length > 3 ? [{ name: "Other zones", share: makeShare(counts.zones.slice(3).reduce((sum, zone) => sum + zone.count, 0), counts.total, profile.header.level, undefined, new Set(filteredPhasePoints.filter((item) => !counts.zones.slice(0, 3).some((zone) => zone.name === item.zone)).map((item) => item.row.game_id)).size), outside_site: false, other: true }] : [])]
-      : zonesWithOther(zones, zoneTotal).map((item) => {
-        const sourceZone = zones.find((zone) => zone.name === item.name);
-        const matches = item.other
-          ? new Set(phasePoints.filter((point) => !zones.some((zone) => zone.name === point.zone)).map((point) => point.row.game_id)).size
-          : sourceZone?.share.matches ?? 0;
-        return { name: item.name, share: makeShare(item.count, zoneTotal, profile.header.level, sourceZone?.share.pattern, matches), outside_site: item.outsideSite ?? false, other: item.other };
-      });
-    const activeName = selectedZone || zones[0]?.name;
-    const active = zoneCounts.find((zone) => zone.name === activeName) ?? zoneCounts[0];
-    const activeRows = filteredPhasePoints.filter((item) => active?.other
-      ? !zones.some((zone) => zone.name === item.zone)
-      : item.zone === active?.name).map((item) => item.row);
-    const filteredRows = activeRows.sort((a, b) => b.date.localeCompare(a.date) || b.number - a.number).slice(0, 4);
+    for (const item of phasePoints) if (item.row.carrier) carrierCounts.set(item.row.carrier, (carrierCounts.get(item.row.carrier) ?? 0) + 1);
+    const carriers = [...carrierCounts].sort((a, b) => b[1] - a[1] || alphabetical.compare(a[0], b[0]));
+    const topCarriers = carriers.slice(0, 2).map(([name]) => name);
+    const matchesCarrier = (carrier: string | null, filter: string) => !filter || (filter === "others" ? Boolean(carrier && !topCarriers.includes(carrier)) : carrier === filter);
+    const points = phasePoints.filter(({ row }) => (!filterType || row.round_type === filterType) && matchesCarrier(row.carrier, filterCarrier));
+    const filtered = Boolean(filterType || filterCarrier);
+    const list = spotList(points);
+    const outsideOf = (zone: string) => map.callouts.find((point) => point.name === zone)?.outside_site ?? false;
+    const listed = new Set(list.spots.flatMap((spot) => spot.zones));
+    const selectedKey = (spotQuery && (list.spots.some((spot) => spot.key === spotQuery) || (spotQuery === OTHER_SPOT && list.other.count > 0))) ? spotQuery : list.spots[0]?.key ?? OTHER_SPOT;
+    const selectedSpot = list.spots.find((spot) => spot.key === selectedKey);
+    const inSelected = (item: PhaseRound) => selectedSpot ? selectedSpot.zones.includes(item.zone) : !listed.has(item.zone);
+    const selectedPoints = points.filter(inSelected);
+    const spotLabel = (spot?: Spot) => !spot ? "Other zones" : spot.group ? `${spot.zones.length} zones · ${spot.each} ${spot.each === 1 ? "round" : "rounds"} each` : spot.key;
+    const exportZone = selectedSpot && !selectedSpot.group && !filtered ? phase?.zones.find((item) => item.name === selectedSpot.key) : undefined;
+    const singles = list.spots.filter((spot) => !spot.group);
+    const leaders = singles.filter((spot) => spot.tiedForFirst).map((spot) => spot.key);
+    const mapZones = singles.map((spot) => ({ name: spot.key, share: makeShare(spot.count, list.total, profile.header.level), outside_site: outsideOf(spot.key) }));
+    const outside = points.filter((item) => outsideOf(item.zone)).length;
+    const carriersInSpot = new Map<string, number>();
+    for (const item of selectedPoints) if (item.row.carrier) carriersInSpot.set(item.row.carrier, (carriersInSpot.get(item.row.carrier) ?? 0) + 1);
+    const [spotCarrier, spotCarrierCount] = [...carriersInSpot].sort((a, b) => b[1] - a[1])[0] ?? [];
+    const pickSpot = (key: string) => updateQuery("spot", key);
+    const buyCount = (value: string) => phasePoints.filter(({ row }) => row.round_type === value).length;
     const phases = profile.opening.map((item) => ({ value: item.phase, label: phaseLabels[item.phase] ?? item.phase }));
-    const phaseFilter = <div className="oh-filter-chips"><strong>FILTER · {phaseLabels[phaseName] ?? phaseName}</strong><div><FilterChip label="All rounds" active={!filterType && !filterCarrier} onClick={() => updateQueries({ buy: "", carrier: "", spot: "" })} />{[{ value: "eco", label: "Eco" }, { value: "force", label: "Forced" }, { value: "full", label: "Full buy" }, { value: "pistol", label: "Pistol" }].map((item) => <FilterChip key={item.value} label={item.label} active={filterType === item.value} onClick={() => updateQueries({ carrier: "", buy: filterType === item.value ? "" : item.value, spot: "" })} />)}<span className="oh-filter-divider" />{topCarriers.map((carrier) => <FilterChip key={carrier} label={carrier} active={filterCarrier === carrier} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === carrier ? "" : carrier, spot: "" })} />)}{carrierNames.length > 2 && <FilterChip label="Others" active={filterCarrier === "others"} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === "others" ? "" : "others", spot: "" })} />}</div><p>{filterType || filterCarrier ? `Showing ${counts.total} of ${phasePoints.length} positioned rounds in this phase.` : "Split the phase by buy type or by who carries the Op."}</p></div>;
-    const selectedMetric = active && !filterType && !filterCarrier
-      ? openingPhase
-        ? { kind: "opening" as const, zone: active.name, share: active.share }
-        : { kind: "phase" as const, phase: phaseName, zone: active.name, share: active.share }
-      : undefined;
-    return <div className="oh-page"><PageHeader number="02 · POSITIONS" title="WHERE THE OPERATOR PLAYS" subtitle="Observed player positions by round phase. No view angles are inferred." aside={<SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases} onChange={(value) => updateQueries({ phase: value, spot: "" })} />} />
-      <ProfileSampleLine profile={profile} />{phaseFilter}<div className="oh-position-layout"><TacticalMap map={map} zones={zones} points={filteredPhasePoints} selected={activeName} title={`${map.map_name} · ${phaseLabels[phaseName]}`} onSelect={(name) => updateQuery("spot", name)} />
-        <aside className="oh-selected-spot"><section className="oh-spots-card"><div className="oh-subhead"><strong>SPOTS · {phaseLabels[phase?.phase ?? "0-20s"]}</strong><span>{zoneTotal} rounds</span></div>{zoneCounts.map((zone) => <button className={`oh-spot-row${zone.name === activeName ? " is-selected" : ""}${zone.other ? " is-other" : ""}`} key={zone.name} type="button" aria-pressed={zone.name === activeName} onClick={() => updateQuery("spot", zone.name)}><span><strong>{zone.name}</strong><small>{zone.other ? "Other zones" : zone.outside_site ? "Outside" : "On site"}</small></span><b>{zone.share.count}/{zone.share.total}</b><ShareBar share={zone.share} color={zone.name === activeName ? "op" : "purple"} /></button>)}
-          <div className="oh-position-totals"><EdgeTile label="OUTSIDE THE SITE" color="op" value={`${outsideShare?.count ?? 0}/${outsideShare?.total ?? 0}`} /><EdgeTile label="ON SITE OR BEHIND" color="purple" value={`${Math.max(0, (outsideShare?.total ?? 0) - (outsideShare?.count ?? 0))}/${outsideShare?.total ?? 0}`} /></div></section>
-          <section className="oh-selected-card"><p className="oh-kicker">SELECTED SPOT</p><h2>{active?.name ?? "No position data"}</h2><strong>{active ? `${active.share.count}/${active.share.total}` : "—"}</strong>{active && <p className="oh-selected-meta">{active.share.matches} matches · {active.share.level} sample</p>}{active && <p>{filteredPhasePoints.filter((point) => point.zone === active.name && point.row.carrier === profile.header.main_carrier?.name).length} rounds carried by {profile.header.main_carrier?.name ?? "the main carrier"} in this phase.</p>}
-            {selectedMetric && <EdgeTile label="BY MAP · NEWEST FIRST" color="op"><MapByMap compact rows={profileRows} positions={selected.combination.positions} positionRows={selected.document.rows} metric={selectedMetric} /></EdgeTile>}
-            <h3>RECENT ROUNDS</h3>{filteredRows.length ? filteredRows.map((row) => <RoundMiniRow key={`${row.game_id}-${row.number}`} row={row} onOpen={() => openRound(row, active?.share.pattern)} />) : <p className="oh-muted">No rounds are available for this spot.</p>}
-            {active?.share.pattern && <Link className="oh-text-link" to={href("/rounds", { pattern: active.share.pattern, round: undefined })}>All {active.share.count} rounds behind this spot →</Link>}
-            {active && !active.share.pattern && <p className="oh-muted">Showing up to four matching rounds; this filtered split has no separate evidence pattern in the export.</p>}
-          </section></aside></div>
+    const sideLine = !selectedSpot ? `Spread over ${list.other.zones} zones with fewer rounds each. The map shows where each round was.`
+      : selectedSpot.group ? `Tied at ${selectedSpot.each} ${selectedSpot.each === 1 ? "round" : "rounds"} each: ${selectedSpot.zones.join(", ")}. The map shows where each round was.`
+        : `${outsideOf(selectedSpot.key) ? "Outside the site, toward the attackers." : "On site or behind it."}${selectedSpot.tiedForFirst ? ` Tied for first with ${listWords(leaders.filter((name) => name !== selectedSpot.key))}.` : ""}`;
+    return <div className="oh-page"><PageHeader number="02 · POSITIONS" title="WHERE THE OPERATOR PLAYS" subtitle="Observed player positions by round phase. No view angles are inferred." aside={<SegmentedControl label="Round phase" value={phaseName} options={phases} onChange={(value) => updateQueries({ phase: value, spot: "" })} />} />
+      <SampleStrip selected={selected} />
+      <SampleWarning selected={selected} />
+      <section className="oh-filter-chips" aria-label="Split the phase"><strong>SPLIT · {(phaseLabels[phaseName] ?? phaseName).toUpperCase()}</strong>
+        <div><FilterChip label="All rounds" count={phasePoints.length} active={!filtered} onClick={() => updateQueries({ buy: "", carrier: "", spot: "" })} />
+          {buyFilters.map((item) => <FilterChip key={item.value} label={item.label} count={buyCount(item.value)} active={filterType === item.value} onClick={() => updateQueries({ carrier: "", buy: filterType === item.value ? "" : item.value, spot: "" })} />)}
+          <span className="oh-filter-divider" />
+          {topCarriers.map((carrier) => <FilterChip key={carrier} label={carrier} count={carrierCounts.get(carrier) ?? 0} active={filterCarrier === carrier} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === carrier ? "" : carrier, spot: "" })} />)}
+          {carriers.length > 2 && <FilterChip label="Others" count={carriers.slice(2).reduce((sum, [, count]) => sum + count, 0)} active={filterCarrier === "others"} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === "others" ? "" : "others", spot: "" })} />}</div>
+        <p>{filtered ? `Showing ${points.length} of ${phasePoints.length} rounds in this phase.` : "Split the phase by buy type or by who carries the Op."}</p></section>
+      <div className="oh-position-layout is-wide">
+          <TacticalMap map={map} zones={mapZones} selected={selectedSpot && !selectedSpot.group ? selectedSpot.key : undefined} title={`${mapLabel(map.map_name)} · ${phaseLabels[phaseName]}`} onSelect={pickSpot}
+            points={(showAll ? points : selectedPoints).map((item) => ({ index: item.index, row: item.row, u: item.u, v: item.v, dim: showAll && !inSelected(item) }))}
+            onOpenPoint={(row) => openRound(row, exportZone?.share.pattern)}
+            aside={<section className="oh-spots-card is-docked"><div className="oh-subhead"><strong>SPOTS · {phaseLabels[phaseName]}</strong><span>{list.total} rounds</span></div>
+          {list.spots.map((spot) => <button className={`oh-spot-row${spot.key === selectedKey ? " is-selected" : ""}`} key={spot.key} type="button" aria-pressed={spot.key === selectedKey} onClick={() => pickSpot(spot.key)}>
+            <span><strong>{spotLabel(spot)}</strong><small>{spot.group ? `Tied: ${spot.zones.join(", ")}` : `${outsideOf(spot.key) ? "Outside" : "On site"}${spot.tiedForFirst ? " · tied for first" : ""}`}</small></span>
+            <b>{spot.count}/{list.total}</b><ShareBar share={makeShare(spot.count, list.total, profile.header.level)} color={spot.key === selectedKey ? "op" : "purple"} /></button>)}
+          {list.other.count > 0 && <button className={`oh-spot-row is-other${selectedKey === OTHER_SPOT ? " is-selected" : ""}`} type="button" aria-pressed={selectedKey === OTHER_SPOT} onClick={() => pickSpot(OTHER_SPOT)}><span><strong>Other zones</strong><small>{list.other.zones} zones, fewer rounds each</small></span><b>{list.other.count}/{list.total}</b></button>}
+          <div className="oh-position-totals"><EdgeTile label="OUTSIDE THE SITE" color="op" value={`${outside}/${list.total}`} /><EdgeTile label="ON SITE OR BEHIND" color="purple" value={`${list.total - outside}/${list.total}`} /></div></section>}
+            action={<button className="oh-switch" type="button" aria-pressed={showAll} onClick={() => updateQuery("rounds", showAll ? "" : "all")}><span aria-hidden="true" />Show all rounds</button>} />
+        <div className="oh-position-details">
+          <section className="oh-selected-card"><p className="oh-kicker">SELECTED SPOT</p><h2>{spotLabel(selectedSpot)}</h2><strong>{selectedPoints.length}<small>/{list.total}</small></strong>
+            <p>{sideLine}</p>
+            {spotCarrier && <p>{spotCarrier} carried it in {spotCarrierCount} of these {selectedPoints.length}.</p>}
+            {exportZone?.share.pattern ? <Link className="oh-text-link" to={href("/rounds", { pattern: exportZone.share.pattern, round: undefined })}>All {exportZone.share.count} rounds behind this spot →</Link>
+              : <p className="oh-muted">Open each round from the map or from the match-by-match grid.</p>}
+          </section>
+          <MatchGrid points={points} inSelected={inSelected} label={spotLabel(selectedSpot)} subject={!selectedSpot ? "the other zones" : selectedSpot.group ? `those ${selectedSpot.zones.length} zones` : selectedSpot.key} onOpen={(row) => openRound(row, exportZone?.share.pattern)} />
+        </div></div>
     </div>;
   }}</ProfileGate>;
+}
+
+function MatchGrid({ points, inSelected, label, subject, onOpen }: { points: PhaseRound[]; inSelected(item: PhaseRound): boolean; label: string; subject: string; onOpen(row: RoundRow): void }) {
+  const games = new Map<string, PhaseRound[]>();
+  for (const item of points) games.set(item.row.game_id, [...(games.get(item.row.game_id) ?? []), item]);
+  const matches = [...games].map(([gameId, items]) => ({ gameId, date: items.reduce((latest, item) => item.row.date > latest ? item.row.date : latest, ""), rival: items[0].row.rival, items: items.sort((a, b) => a.row.number - b.row.number) }))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.gameId.localeCompare(a.gameId));
+  const recency: MapRecency[] = matches.map((match) => ({ gameId: match.gameId, date: match.date, count: match.items.filter(inSelected).length, total: match.items.length }));
+  const recent = recentHalf(recency);
+  return <section className="oh-match-grid" aria-label="Match by match">
+    <div className="oh-match-grid-head"><h2>MATCH BY MATCH · NEWEST FIRST</h2><span><i className="is-hit" />{label}<i />Somewhere else<span>One square per round with an Op in this phase</span></span></div>
+    {recent && <p className="oh-match-grid-summary"><strong>{recent.count} of the {recent.total}</strong> rounds in {subject} come from the {recent.recentMatches} most recent of {recent.matches} matches.</p>}
+    <div className="oh-match-grid-rows">{matches.map((match) => {
+      const hits = match.items.filter(inSelected).length;
+      return <div className="oh-match-grid-row" key={match.gameId}>
+        <span className="oh-match-grid-label"><strong>{formatDate(match.date)}</strong><small>vs {match.rival}</small></span>
+        <span className="oh-match-grid-cells">{match.items.map((item) => <button key={`${item.row.game_id}-${item.row.number}`} type="button" className={inSelected(item) ? "is-hit" : undefined} aria-label={`Round ${item.row.number} vs ${match.rival}, ${item.zone}, ${item.row.won ? "won" : "lost"}`} title={`R${item.row.number} · ${item.zone} · ${item.row.won ? "won" : "lost"}`} onClick={() => onOpen(item.row)} />)}</span>
+        <span className={hits ? "oh-match-grid-count" : "oh-match-grid-count is-zero"}>{hits}/{match.items.length}</span>
+      </div>;
+    })}</div>
+  </section>;
 }
 
 function makeShare(count: number, total: number, level: Profile["header"]["level"], pattern?: string, matches = 0): Share {
   return { count, total, matches, level, pattern: pattern ?? "" };
 }
 
-function FilterChip({ label, active, onClick }: { label: string; active: boolean; onClick(): void }) {
-  return <button type="button" className="oh-filter-chip" aria-pressed={active} onClick={onClick}>{label}</button>;
-}
-
-function RoundMiniRow({ row, onOpen }: { row: RoundRow; onOpen(): void }) {
-  return <button className="oh-round-mini" type="button" onClick={onOpen}><span>▶ R{row.number} · vs {row.rival}<small>{row.date}</small></span><b className={row.won ? "is-won" : "is-lost"}>{row.won ? "Won" : "Lost"}</b></button>;
+function FilterChip({ label, active, onClick, count }: { label: string; active: boolean; onClick(): void; count?: number }) {
+  return <button type="button" className="oh-filter-chip" aria-pressed={active} disabled={count === 0 && !active} onClick={onClick}>{label}{count !== undefined && <> <span className="oh-filter-count">{count}</span></>}</button>;
 }
 
 function FirstContactPage() {

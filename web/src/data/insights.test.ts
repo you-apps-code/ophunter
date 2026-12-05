@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { alphaBounds, killLines, mapCrop, openingCounts, phaseRows, recencyByMap, recentHalf, sumRecency, zoneSpread, zonesWithOther } from "./insights";
+import { alphaBounds, killLines, mapCrop, openingCounts, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneSpread, zonesWithOther } from "./insights";
 import type { PhaseRound } from "./insights";
 import type { ProfilePosition, RoundRow, Share } from "./types";
 
@@ -118,5 +118,31 @@ describe("tied zones", () => {
     expect(sumRecency([a, b])).toEqual([{ gameId: "g2", date: "2026-02-01", count: 3, total: 5 }, { gameId: "g1", date: "2026-01-01", count: 3, total: 4 }]);
     expect(sumRecency([a, null])).toBeNull();
     expect(sumRecency([])).toBeNull();
+  });
+});
+
+describe("spot list", () => {
+  const points = (counts: Record<string, number>) => Object.entries(counts).flatMap(([zone, count]) => Array.from({ length: count }, () => ({ zone })));
+
+  it("groups zones tied at the cut when they do not fit", () => {
+    const list = spotList(points({ "Zone A": 9, "Zone B": 5, "Zone F": 3, "Zone C": 3, "Zone E": 3, "Zone D": 3, "Zone G": 1, "Zone H": 1 }));
+    expect(list.spots.map((spot) => [spot.key, spot.count])).toEqual([["Zone A", 9], ["Zone B", 5], ["tied", 12]]);
+    expect(list.spots[2].zones).toEqual(["Zone C", "Zone D", "Zone E", "Zone F"]);
+    expect(list.other).toEqual({ count: 2, zones: 2 });
+    expect(list.total).toBe(28);
+  });
+
+  it("keeps tied zones in their own rows when they fit, and marks a tie for first", () => {
+    const list = spotList(points({ "A Stairs": 2, "A Drop": 2, "Defender Side Spawn": 2, "A Door": 1, "C Site": 1 }));
+    expect(list.spots.map((spot) => [spot.key, spot.tiedForFirst])).toEqual([["A Drop", true], ["A Stairs", true], ["Defender Side Spawn", true]]);
+    expect(list.other).toEqual({ count: 2, zones: 2 });
+  });
+
+  it("handles fewer zones than rows and a tie of everything", () => {
+    expect(spotList(points({ "A Main": 1, "A Site": 1 })).spots.map((spot) => spot.key)).toEqual(["A Main", "A Site"]);
+    const flat = spotList(points({ A: 1, B: 1, C: 1, D: 1 }));
+    expect(flat.spots).toHaveLength(1);
+    expect(flat.spots[0]).toMatchObject({ key: "tied", zones: ["A", "B", "C", "D"], tiedForFirst: true });
+    expect(flat.other.count).toBe(0);
   });
 });
