@@ -43,7 +43,12 @@ ending on that opponent's latest defensive round on the map. A filter combinatio
 omitted and the dashboard offers a reset. The IGL sheet saves staff notes under ignored `cache/notes/`
 through Vite's local endpoint, with a `localStorage` fallback marked as browser-only. These export
 features apply to the local full export; `export --demo` remains unchanged pending TASK-003. The
-dashboard uses the maps present in the local export (Lotus in the current phase).
+dashboard uses maps present in that export; the current local corpus covers 12 maps, with Summit
+intentionally excluded.
+
+The commands below show a smaller, single-map Lotus setup. To reproduce the current 12-map coverage,
+repeat `maps fetch` and `build` for each included map and pass each map with a separate `--map` flag
+to `export`; the all-team export is about 860 MB in the current corpus.
 
 From the project root, set `STL_DATA_DIR` to the local GRID clone and run:
 
