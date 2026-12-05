@@ -67,9 +67,20 @@ function fixtureSource(): DataSource {
 }
 
 describe("pilot profile screen", () => {
+  it("starts without a selected opponent until the coach picks one", async () => {
+    render(<App source={fixtureSource()} />);
+
+    expect(await screen.findByRole("heading", { name: "Choose an opponent" })).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "Opponent" }) as HTMLSelectElement).value).toBe("");
+    expect(window.location.search).not.toContain("team=");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
   it("shows the quick read and lets a keyboard-operable control open the exception replay", async () => {
     render(<App source={fixtureSource()} />);
 
+    fireEvent.change(await screen.findByRole("combobox", { name: "Opponent" }), { target: { value: "t-def" } });
+    expect(window.location.search).toContain("team=t-def");
     expect(await screen.findByRole("heading", { name: "Operator opens from A Main most often" })).toBeTruthy();
     expect(screen.getByRole("table")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review an exception (1)" }));
@@ -85,7 +96,7 @@ describe("pilot profile screen", () => {
         throw new MissingDataError("No exported combination for roster=current");
       },
     };
-    window.history.replaceState(null, "", "/?roster=current");
+    window.history.replaceState(null, "", "/?team=t-def&roster=current");
     render(<App source={emptySource} />);
     expect(await screen.findByRole("heading", { name: "No data for this selection" })).toBeTruthy();
   });

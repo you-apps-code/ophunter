@@ -198,17 +198,21 @@ export function App({ source = dataSource }: { source?: DataSource }) {
   useEffect(() => {
     let active = true;
     Promise.all([source.getManifest(), source.getTeams()])
-      .then(([, availableTeams]) => {
+      .then(([, exportedTeams]) => {
         if (!active) return;
+        const availableTeams = [...exportedTeams].sort((a, b) =>
+          a.team_name.localeCompare(b.team_name, undefined, { sensitivity: "base", numeric: true }),
+        );
         setTeams(availableTeams);
         if (availableTeams.length === 0) return;
         setScreen((current) => {
           const desiredMap = availableTeams.some((team) => team.map_name === current.map)
             ? current.map
             : availableTeams[0].map_name;
-          const mapTeams = availableTeams.filter((team) => team.map_name === desiredMap);
-          const chosenTeam = mapTeams.find((team) => team.team_id === current.team) ?? mapTeams[0];
-          const next = { ...current, map: desiredMap, team: chosenTeam.team_id };
+          const knownTeam = availableTeams.some(
+            (team) => team.map_name === desiredMap && team.team_id === current.team,
+          );
+          const next = { ...current, map: desiredMap, team: knownTeam ? current.team : "" };
           writeUrl(next);
           return next;
         });
@@ -282,8 +286,8 @@ export function App({ source = dataSource }: { source?: DataSource }) {
   }, [headlinePattern, screen.map, screen.round, screen.roster, screen.team, selected, source]);
 
   function selectMap(map: string): void {
-    const team = (teams ?? []).find((item) => item.map_name === map);
-    if (team) updateScreen({ map, team: team.team_id });
+    const keepsTeam = (teams ?? []).some((item) => item.map_name === map && item.team_id === screen.team);
+    updateScreen({ map, team: keepsTeam ? screen.team : "" });
   }
 
   if (!teams && !catalogError) {
@@ -311,6 +315,7 @@ export function App({ source = dataSource }: { source?: DataSource }) {
         <div className="filters" aria-label="Profile filters">
           <label>Opponent
             <select aria-label="Opponent" onChange={(event) => updateScreen({ team: event.target.value })} value={screen.team}>
+              <option value="">Choose an opponent…</option>
               {teamOptions.map((team) => <option key={team.team_id} value={team.team_id}>{team.team_name}</option>)}
             </select>
           </label>
@@ -328,20 +333,26 @@ export function App({ source = dataSource }: { source?: DataSource }) {
         </div>
       </section>
 
-      {viewState.kind === "loading" && <section className="state-panel" aria-live="polite">Loading profile…</section>}
-      {viewState.kind === "error" && (
+      {!screen.team && (
+        <section className="state-panel" aria-live="polite">
+          <h2>Choose an opponent</h2>
+          <p>Pick a team and a map to see where their Operator opens, what happens on first contact and the rounds behind it.</p>
+        </section>
+      )}
+      {screen.team && viewState.kind === "loading" && <section className="state-panel" aria-live="polite">Loading profile…</section>}
+      {screen.team && viewState.kind === "error" && (
         <section className="state-panel state-error" role="alert">
           <h2>Could not load this profile</h2><p>{viewState.message}</p>
           <button className="button" onClick={() => setReloadVersion((version) => version + 1)} type="button">Retry</button>
         </section>
       )}
-      {viewState.kind === "empty" && (
+      {screen.team && viewState.kind === "empty" && (
         <section className="state-panel" aria-live="polite">
           <h2>No data for this selection</h2>
           <p>{viewState.message}. Try all rounds or choose an opponent and map with a larger sample.</p>
         </section>
       )}
-      {viewState.kind === "ready" && (
+      {screen.team && viewState.kind === "ready" && (
         <ProfileScreen
           onChooseRound={(round) => updateScreen({ round })}
           onSelectPhase={(phase) => updateScreen({ phase })}
