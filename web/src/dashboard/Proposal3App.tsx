@@ -8,6 +8,7 @@ import { loadNotes, saveNotes } from "../data/notes";
 import type { CoachNotes, DataSource, MapDocument, Profile, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
 import { replayRoundKey, replayRoundKeys } from "../data/types";
 import { DashboardReplayPlayer } from "./components/DashboardReplayPlayer";
+import { useMinimapBounds } from "./components/useMinimapBounds";
 import { dashboardSections } from "./sections";
 
 const PilotApp = lazy(() => import("../pilot/PilotApp").then(({ PilotApp: Component }) => ({ default: Component })));
@@ -295,7 +296,8 @@ function SegmentedControl({ label, value, options, onChange }: { label: string; 
 }
 
 function TacticalMap({ map, zones, selected, deaths = false, title, onSelect }: { map: MapDocument; zones: Array<{ name: string; share?: Share; outside_site?: boolean }>; selected?: string; deaths?: boolean; title?: string; onSelect?(name: string): void }) {
-  const crop = mapCrop(map.callouts);
+  const imageBounds = useMinimapBounds(map.minimap);
+  const crop = mapCrop(map.callouts, 0.03, imageBounds ?? undefined);
   const viewBox = `${crop.x * 1000} ${crop.y * 1000} ${crop.width * 1000} ${crop.height * 1000}`;
   const max = Math.max(...zones.map((zone) => zone.share?.count ?? 0), 1);
   return <section className={`oh-map-card${deaths ? " is-deaths" : ""}`} aria-label={title ?? `${map.map_name} tactical map`}>

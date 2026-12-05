@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { killLines, mapCrop, openingCounts, recencyByMap, zonesWithOther } from "./insights";
+import { alphaBounds, killLines, mapCrop, openingCounts, recencyByMap, zonesWithOther } from "./insights";
 import type { RoundRow, Share } from "./types";
 
 const share = (count: number, total: number): Share => ({ count, total, matches: 2, level: "solid", pattern: "pattern" });
@@ -43,5 +43,19 @@ describe("dashboard insights", () => {
       { t: 3, kind: "plant", detail: null, at: null, from_at: null },
     ];
     expect(killLines(events, 1)).toEqual([{ time: 1, start: [0.2, 0.3], end: [0.8, 0.7], operator: true }]);
+  });
+
+  it("finds normalized visible image bounds and includes them in the map crop", () => {
+    const pixels = new Uint8ClampedArray(4 * 3 * 4);
+    pixels[(1 * 4 + 1) * 4 + 3] = 2;
+    pixels[(2 * 4 + 2) * 4 + 3] = 255;
+    const bounds = alphaBounds(pixels, 4, 3, 1);
+    expect(bounds).toEqual({ x: 0.25, y: 1 / 3, width: 0.5, height: 2 / 3 });
+    const crop = mapCrop([{ name: "A", u: 0.2, v: 0.3, outside_site: true }, { name: "B", u: 0.8, v: 0.8, outside_site: false }], 0.03, { x: 0.1, y: 0.15, width: 0.8, height: 0.7 });
+    expect(crop.x).toBeCloseTo(0.076);
+    expect(crop.y).toBeCloseTo(0.129);
+    expect(crop.width).toBeCloseTo(0.848);
+    expect(crop.height).toBeCloseTo(0.742);
+    expect(alphaBounds(new Uint8ClampedArray(4), 1, 1)).toBeNull();
   });
 });

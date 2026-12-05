@@ -32,6 +32,13 @@ export interface KillLine {
   operator: boolean;
 }
 
+export interface NormalizedBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function combinationRows(rows: RoundRow[], evidence?: EvidenceDocument): RoundRow[] {
   if (!evidence) return [];
   return evidence.rounds.flatMap((index) => rows[index] ? [rows[index]] : []);
@@ -95,10 +102,33 @@ export function zonesWithOther(zones: Array<{ name: string; share: Share; outsid
   return mapped;
 }
 
-export function mapCrop(callouts: MapCallout[], margin = 0.03): { x: number; y: number; width: number; height: number } {
-  if (!callouts.length) return { x: 0, y: 0, width: 1, height: 1 };
+export function alphaBounds(data: ArrayLike<number>, width: number, height: number, threshold = 0): NormalizedBounds | null {
+  if (width <= 0 || height <= 0 || data.length < width * height * 4) return null;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3] <= threshold) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+  return { x: minX / width, y: minY / height, width: (maxX + 1 - minX) / width, height: (maxY + 1 - minY) / height };
+}
+
+export function mapCrop(callouts: MapCallout[], margin = 0.03, imageBounds?: NormalizedBounds): NormalizedBounds {
+  if (!callouts.length && !imageBounds) return { x: 0, y: 0, width: 1, height: 1 };
   const us = callouts.map((point) => point.u);
   const vs = callouts.map((point) => point.v);
+  if (imageBounds) {
+    us.push(imageBounds.x, imageBounds.x + imageBounds.width);
+    vs.push(imageBounds.y, imageBounds.y + imageBounds.height);
+  }
   const minU = Math.min(...us);
   const maxU = Math.max(...us);
   const minV = Math.min(...vs);

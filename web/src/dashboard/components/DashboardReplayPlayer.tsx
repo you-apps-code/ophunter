@@ -3,6 +3,7 @@ import type { MapDocument, Replay } from "../../data/types";
 import { mapCrop } from "../../data/insights";
 import { positionAt } from "../../replay";
 import { KillLines } from "./KillLines";
+import { useMinimapBounds } from "./useMinimapBounds";
 
 function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
@@ -43,7 +44,8 @@ export function DashboardReplayPlayer({ map, replay }: { map: MapDocument; repla
   }, [playing, replay, speed]);
 
   const players = new Map(replay.players.map((player) => [player.player_id, player]));
-  const crop = mapCrop(map.callouts);
+  const imageBounds = useMinimapBounds(map.minimap);
+  const crop = mapCrop(map.callouts, 0.03, imageBounds ?? undefined);
   const playerPositions = replay.tracks.flatMap((track) => {
     const player = players.get(track.player_id);
     const point = positionAt(track.samples, time);
