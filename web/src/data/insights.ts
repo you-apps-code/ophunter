@@ -1,8 +1,20 @@
-import type { EvidenceDocument, MapCallout, RoundRow, Share } from "./types";
+import type { EvidenceDocument, MapCallout, ProfilePosition, RoundRow, Share } from "./types";
 
 export type RecencyMetric =
   | { kind: "opening"; zone: string; share: Share }
+  | { kind: "phase"; phase: string; zone: string; share: Share }
+  | { kind: "holds"; share: Share }
   | { kind: "first-kill"; outcome: "operator_kill" | "carrier_dies_first" | "other"; share: Share };
+
+export interface PhaseRound {
+  index: number;
+  row: RoundRow;
+  phase: string;
+  zone: string;
+  u: number | null;
+  v: number | null;
+  holdsOpening: boolean | null;
+}
 
 export interface MapRecency {
   gameId: string;
@@ -44,10 +56,42 @@ export function combinationRows(rows: RoundRow[], evidence?: EvidenceDocument): 
   return evidence.rounds.flatMap((index) => rows[index] ? [rows[index]] : []);
 }
 
-export function recencyByMap(rows: RoundRow[], metric: RecencyMetric): MapRecency[] | null {
+export function phaseRows(rows: RoundRow[], positions: ProfilePosition[], phase: string): PhaseRound[] {
+  const openingByRow = new Map(positions.filter((item) => item.phase === "0-20s").map((item) => [item.row, item.zone]));
+  return positions.flatMap((position) => {
+    if (position.phase !== phase) return [];
+    const row = rows[position.row];
+    if (!row) return [];
+    const opening = openingByRow.get(position.row);
+    return [{
+      index: position.row,
+      row,
+      phase,
+      zone: position.zone,
+      u: position.u,
+      v: position.v,
+      holdsOpening: phase === "20-40s" && opening !== undefined ? position.zone === opening : null,
+    }];
+  });
+}
+
+export function recencyByMap(
+  rows: RoundRow[],
+  metric: RecencyMetric,
+  phaseData: PhaseRound[] = [],
+): MapRecency[] | null {
+  const rowsByKey = new Set(rows.map((row) => `${row.game_id}:${row.number}`));
+  const phaseByKey = new Map(phaseData
+    .filter((item) => rowsByKey.has(`${item.row.game_id}:${item.row.number}`))
+    .map((item) => [`${item.row.game_id}:${item.row.number}`, item]));
   const grouped = new Map<string, RoundRow[]>();
   for (const row of rows) {
-    const eligible = metric.kind === "opening" ? row.opening_zone !== null : row.first_kill !== null;
+    const key = `${row.game_id}:${row.number}`;
+    const phase = phaseByKey.get(key);
+    const eligible = metric.kind === "opening" ? row.opening_zone !== null
+      : metric.kind === "first-kill" ? row.first_kill !== null
+        : metric.kind === "phase" ? Boolean(phase)
+          : phase?.holdsOpening !== null && phase?.holdsOpening !== undefined;
     if (!eligible) continue;
     const group = grouped.get(row.game_id) ?? [];
     group.push(row);
@@ -56,9 +100,12 @@ export function recencyByMap(rows: RoundRow[], metric: RecencyMetric): MapRecenc
   const result = [...grouped].map(([gameId, mapRows]) => ({
     gameId,
     date: mapRows.reduce((latest, row) => row.date > latest ? row.date : latest, ""),
-    count: mapRows.filter((row) => metric.kind === "opening"
-      ? row.opening_zone === metric.zone
-      : row.first_kill === metric.outcome).length,
+    count: mapRows.filter((row) => {
+      if (metric.kind === "opening") return row.opening_zone === metric.zone;
+      if (metric.kind === "first-kill") return row.first_kill === metric.outcome;
+      const phase = phaseByKey.get(`${row.game_id}:${row.number}`);
+      return metric.kind === "holds" ? phase?.holdsOpening === true : phase?.zone === metric.zone;
+    }).length,
     total: mapRows.length,
   })).sort((a, b) => b.date.localeCompare(a.date) || b.gameId.localeCompare(a.gameId));
   const count = result.reduce((sum, item) => sum + item.count, 0);

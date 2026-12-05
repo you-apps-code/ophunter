@@ -2,8 +2,9 @@ import manifest from "../../fixtures/export/manifest.json";
 import teamDocument from "../../fixtures/export/teams/t-def/testmap.json";
 import teams from "../../fixtures/export/teams.json";
 import replay from "../../fixtures/export/replays/testmap/game-1-1.json";
+import replayTwo from "../../fixtures/export/replays/testmap/game-1-2.json";
 import { describe, expect, it, vi } from "vitest";
-import { replayRoundKey, replayRoundKeys, type TeamMapDocument } from "./types";
+import { combinationKey, replayRoundKey, replayRoundKeys, type TeamMapDocument } from "./types";
 import { createDataSource, DataRequestError, MissingDataError } from "./source";
 
 function fixtureSource(profile: unknown = teamDocument) {
@@ -17,6 +18,7 @@ function fixtureSource(profile: unknown = teamDocument) {
     },
     "/data/teams/t-def/testmap.json": profile,
     "/data/replays/testmap/game-1-1.json": replay,
+    "/data/replays/testmap/game-1-2.json": replayTwo,
   };
   const fetcher: typeof fetch = vi.fn(async (input) => {
     const body = files[new URL(String(input), "http://localhost").pathname];
@@ -42,13 +44,16 @@ describe("static data source", () => {
     const loadedReplay = await source.getReplay("t-def", "testmap", filters, pattern!, "matches", 0);
     expect(loadedReplay.number).toBe(1);
     expect(await source.getRoundReplay("t-def", "testmap", filters, "game-1", 1)).toEqual(loadedReplay);
+    expect(await source.getRoundReplay("t-def", "testmap", filters, "game-1", 2)).toMatchObject({ number: 2 });
     expect(replayRoundKey("game-1", 1)).toBe("game-1:1");
-    expect(replayRoundKeys(selected.combination)).toContain("game-1:1");
+    expect(combinationKey({ roster: "all", period: "3m", patch: "latest" }))
+      .toBe("roster=all&period=3m&patch=latest");
+    expect(replayRoundKeys(selected.combination)).toEqual(new Set(["game-1:1", "game-1:2"]));
   });
 
   it("reports when a round has no exported replay", async () => {
     const { source } = fixtureSource();
-    await expect(source.getRoundReplay("t-def", "testmap", { roster: "all" }, "game-1", 2))
+    await expect(source.getRoundReplay("t-def", "testmap", { roster: "all" }, "game-1", 3))
       .rejects.toBeInstanceOf(MissingDataError);
   });
 
@@ -56,10 +61,10 @@ describe("static data source", () => {
     const { combinations, ...document } = teamDocument as TeamMapDocument;
     const withoutCurrent = fixtureSource({
       ...document,
-      combinations: { "roster=all": combinations["roster=all"] },
+      combinations: { "roster=all&period=all&patch=all": combinations["roster=all&period=all&patch=all"] },
     });
     await expect(
-      withoutCurrent.source.getProfile("t-def", "testmap", { roster: "current" }),
+      withoutCurrent.source.getProfile("t-def", "testmap", { roster: "all", period: "3m", patch: "latest" }),
     ).rejects.toBeInstanceOf(MissingDataError);
 
     const failingSource = createDataSource(async () => new Response("unavailable", { status: 503 }));

@@ -29,18 +29,21 @@ OpHunter uses the official esports data from GRID provided for the hackathon ([c
 The local web app reads the static JSON created by the CLI. Keep the GRID clone and all derived
 exports outside tracked web assets; the full export lives under ignored `cache/` and is served only
 by Vite's development server. The Proposal 3 coach dashboard starts at `/` and keeps opponent, map,
-roster, phase, evidence and selected-round state in the URL. It has a fixed visual system (no temporary
-theme selector), with Briefing, Positions, First contact, Economy, Rounds and IGL sheet sections. The
-former pilot remains available as a backup at `/pilot` without a navigation link.
+roster, period, patch, phase, evidence and selected-round state in the URL. It has a fixed visual
+system (no temporary theme selector), with Briefing, Positions, First contact, Economy, Rounds and
+IGL sheet sections. The former pilot remains available as a backup at `/pilot` without a navigation
+link.
 
 Every exported figure shows its `X/N` sample and opens the corresponding rounds on the Rounds page;
-replay is available only when that round is present in the local export. Positions filters the 0–20 s
-opening by buy type or carrier; later phases are explicitly marked as not filterable from the current
-round data. The IGL sheet saves staff notes under ignored `cache/notes/` through Vite's local endpoint,
-with a `localStorage` fallback that is marked as browser-only. No Python export or public demo data is
-changed by this visual phase. Remaining M4 export work includes replays for other figures,
-precomputed period/patch filters and one observed Operator position per round phase. The dashboard
-uses the maps present in the local export (Lotus in the current visual phase).
+the local export includes a replay for every defensive round. Positions shows one observed point per
+round and phase: where the Operator carrier spent the most time inside that phase's most common zone.
+Buy-type and carrier filters work in every phase. Profiles are precomputed for all/current rosters,
+all/last 6 months/last 3 months, and all/latest major patch; date windows are inclusive calendar months
+ending on that opponent's latest defensive round on the map. A filter combination with no rounds is
+omitted and the dashboard offers a reset. The IGL sheet saves staff notes under ignored `cache/notes/`
+through Vite's local endpoint, with a `localStorage` fallback marked as browser-only. These export
+features apply to the local full export; `export --demo` remains unchanged pending TASK-003. The
+dashboard uses the maps present in the local export (Lotus in the current phase).
 
 From the project root, set `STL_DATA_DIR` to the local GRID clone and run:
 

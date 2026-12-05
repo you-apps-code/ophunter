@@ -2,10 +2,10 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import type { ReactNode } from "react";
 import { Link, NavLink, Outlet, Route, Routes, useNavigate, useSearchParams } from "react-router";
 import { dataSource } from "../data/source";
-import { combinationRows, mapCrop, openingCounts, recencyByMap, zonesWithOther } from "../data/insights";
+import { combinationRows, mapCrop, openingCounts, phaseRows, recencyByMap, zonesWithOther } from "../data/insights";
 import type { RecencyMetric } from "../data/insights";
 import { loadNotes, saveNotes } from "../data/notes";
-import type { CoachNotes, DataSource, MapDocument, Profile, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
+import type { CoachNotes, DataSource, MapDocument, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
 import { replayRoundKey, replayRoundKeys } from "../data/types";
 import { DashboardReplayPlayer } from "./components/DashboardReplayPlayer";
 import { useMinimapBounds } from "./components/useMinimapBounds";
@@ -27,6 +27,9 @@ interface DashboardContextValue {
   teamId: string;
   mapName: string;
   roster: RosterFilter;
+  period: PeriodFilter;
+  patch: PatchFilter;
+  profileFilters: ProfileFilters;
   team?: TeamSummary;
   search: URLSearchParams;
   profileState: ProfileState;
@@ -78,6 +81,9 @@ function DashboardLayout({ source }: { source: DataSource }) {
   const teamId = query.get("team") ?? "";
   const mapName = query.get("map") ?? "";
   const roster: RosterFilter = query.get("roster") === "current" ? "current" : "all";
+  const period: PeriodFilter = query.get("period") === "3m" || query.get("period") === "6m" ? query.get("period") as PeriodFilter : "all";
+  const patch: PatchFilter = query.get("patch") === "latest" ? "latest" : "all";
+  const profileFilters = useMemo<ProfileFilters>(() => ({ roster, period, patch }), [patch, period, roster]);
   const maps = useMemo(() => [...new Set(teams.map((team) => team.map_name))].sort(alphabetical.compare), [teams]);
   const activeMap = mapName || maps[0] || "";
   const team = teams.find((item) => item.team_id === teamId && item.map_name === activeMap);
@@ -96,7 +102,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
     if (!team) { setProfileState({ kind: "empty", message: "No profile for this opponent and map." }); return; }
     let active = true;
     setProfileState({ kind: "loading" });
-    Promise.all([source.getProfile(teamId, activeMap, { roster }), source.getMap(activeMap)]).then(([selected, map]) => {
+    Promise.all([source.getProfile(teamId, activeMap, profileFilters), source.getMap(activeMap)]).then(([selected, map]) => {
       if (active) setProfileState({ kind: "ready", selected, map });
     }).catch((error: unknown) => {
       if (!active) return;
@@ -104,12 +110,12 @@ function DashboardLayout({ source }: { source: DataSource }) {
       setProfileState({ kind: error instanceof Error && error.name === "MissingDataError" ? "empty" : "error", message });
     });
     return () => { active = false; };
-  }, [activeMap, catalog, retry, roster, source, team, teamId]);
+  }, [activeMap, catalog, profileFilters, retry, source, team, teamId]);
 
   const updateQueries = useCallback((values: Record<string, string>) => {
     const next = new URLSearchParams(query);
     for (const [name, value] of Object.entries(values)) if (value) next.set(name, value); else next.delete(name);
-    if (Object.keys(values).some((name) => ["team", "map", "roster"].includes(name))) { next.delete("pattern"); next.delete("round"); }
+    if (Object.keys(values).some((name) => ["team", "map", "roster", "period", "patch"].includes(name))) { next.delete("pattern"); next.delete("round"); }
     setQuery(next);
   }, [query, setQuery]);
   const updateQuery = useCallback((name: string, value: string) => updateQueries({ [name]: value }), [updateQueries]);
@@ -132,8 +138,9 @@ function DashboardLayout({ source }: { source: DataSource }) {
     if (pattern) next.set("pattern", pattern);
     navigate({ pathname: "/rounds", search: next.toString() ? `?${next}` : "" });
   }, [navigate, query]);
-  const activePatch = profileState.kind === "ready" ? profileState.selected.combination.profile.header.patches.at(-1) : undefined;
-  const value: DashboardContextValue = { source, teams, maps, teamId, mapName: activeMap, roster, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
+  const value: DashboardContextValue = { source, teams, maps, teamId, mapName: activeMap, roster, period, patch, profileFilters, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
+  const periodLabel = period === "all" ? "All time" : `Last ${period === "6m" ? "6" : "3"} months`;
+  const patchLabel = patch === "latest" && profileState.kind === "ready" ? `Patch ${profileState.selected.document.filter_values.patch.latest ?? "n/a"}` : patch === "latest" ? "Latest patch" : "All patches";
   const onBriefing = window.location.pathname === "/briefing";
   return <DashboardContext.Provider value={value}>
     <div className="oh-app">
@@ -143,7 +150,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
           {dashboardSections.filter((section) => section.ready).map((section) => <NavLink key={section.path} to={href(section.path)} className={({ isActive }) => isActive ? "oh-nav-link is-active" : "oh-nav-link"}>{section.label}</NavLink>)}
         </nav>
         {onBriefing ? <Link className="oh-versus" to={href("/")}><strong>VS</strong> {team?.team_name ?? "CHOOSE OPPONENT"} · {activeMap || "MAP"}<span aria-hidden="true">⌄</span></Link>
-          : <div className="oh-context-chip">{team?.team_name ?? "No opponent"} · {activeMap || "No map"} · {roster === "current" ? "Current roster" : "All rounds"}{activePatch ? ` · ${activePatch}` : ""}</div>}
+          : <div className="oh-context-chip">{team?.team_name ?? "No opponent"} · {activeMap || "No map"} · {roster === "current" ? "Current roster" : "All rounds"} · {periodLabel} · {patchLabel}</div>}
       </header>
       <main className="oh-main" id="main-content">
         {catalog === "loading" && <StateMessage title="Loading scouting data" message="Reading the local export…" />}
@@ -184,10 +191,10 @@ function LandingPage() {
 }
 
 function ProfileGate({ children }: { children: (selected: SelectedProfile, map: MapDocument) => ReactNode }) {
-  const { teamId, profileState } = useDashboard();
+  const { teamId, profileState, updateQueries } = useDashboard();
   if (!teamId) return <StateMessage title="Choose an opponent" message="Select a team and map from the briefing selector to load a coach-ready scouting profile." />;
   if (profileState.kind === "idle" || profileState.kind === "loading") return <StateMessage title="Loading profile" message="Preparing the opponent read and its round sample…" />;
-  if (profileState.kind === "empty" || profileState.kind === "error") return <StateMessage title="No data for this selection" message={profileState.message} error={profileState.kind === "error"} />;
+  if (profileState.kind === "empty" || profileState.kind === "error") return <section className="oh-state" role={profileState.kind === "error" ? "alert" : undefined}><p className="oh-kicker">SCOUTING DATA</p><h1>No data for this selection</h1><p>{profileState.message}</p><button className="oh-button" type="button" onClick={() => updateQueries({ roster: "", period: "", patch: "" })}>Reset filters</button></section>;
   return <>{children(profileState.selected, profileState.map)}</>;
 }
 
@@ -221,13 +228,19 @@ function MetricLink({ children, href, className = "" }: { children: ReactNode; h
   return href ? <Link className={className} to={href}>{children}</Link> : <span className={className}>{children}</span>;
 }
 
-function MapByMap({ rows, metric, compact = false }: { rows: RoundRow[]; metric: { kind: "opening"; zone: string; share: Share } | { kind: "first-kill"; outcome: "operator_kill" | "carrier_dies_first" | "other"; share: Share }; compact?: boolean }) {
-  const maps = recencyByMap(rows, metric);
+function MapByMap({ rows, metric, compact = false, positions, positionRows }: { rows: RoundRow[]; metric: RecencyMetric; compact?: boolean; positions?: ProfilePosition[]; positionRows?: RoundRow[] }) {
+  const phase = metric.kind === "holds" ? "20-40s" : metric.kind === "phase" ? metric.phase : undefined;
+  const phaseData = phase && positions && positionRows ? phaseRows(positionRows, positions, phase) : [];
+  const maps = recencyByMap(rows, metric, phaseData);
   if (!maps) return <p className="oh-muted">Map-by-map sample is unavailable because its totals do not match the profile.</p>;
   if (!maps.length) return <p className="oh-muted">No map-level sample for this pattern.</p>;
   if (compact) return <p className="oh-map-compact">By map, newest first: <strong>{maps.slice(0, 6).map((item) => `${item.count}/${item.total}`).join(" · ")}{maps.length > 6 ? " · …" : ""}</strong></p>;
   const max = Math.max(...maps.map((item) => item.total), 1);
-  return <section className="oh-map-by-map" aria-label="Map-by-map recency"><div className="oh-subhead"><strong>MAP BY MAP · NEWEST FIRST</strong><span>{metric.kind === "opening" ? `Opens ${metric.zone}` : resultLabels[metric.outcome]} · all {metric.share.count}/{metric.share.total}</span></div>
+  const metricLabel = metric.kind === "opening" ? `Opens ${metric.zone}`
+    : metric.kind === "first-kill" ? resultLabels[metric.outcome]
+      : metric.kind === "holds" ? "Holds the opening zone"
+        : `${phaseLabels[metric.phase] ?? metric.phase} · ${metric.zone}`;
+  return <section className="oh-map-by-map" aria-label="Map-by-map recency"><div className="oh-subhead"><strong>MAP BY MAP · NEWEST FIRST</strong><span>{metricLabel} · all {metric.share.count}/{metric.share.total}</span></div>
     <div className="oh-map-columns">{maps.map((item, index) => <div className={index === 0 ? "oh-map-column is-latest" : "oh-map-column"} key={item.gameId} aria-label={`${item.count} of ${item.total} rounds on ${item.date}`}><span>{index === 0 ? "LATEST" : ""}</span><strong>{item.count}/{item.total}</strong><i style={{ height: `${Math.max(4, item.total / max * 40)}px` }} /><time>{item.date}</time></div>)}</div>
   </section>;
 }
@@ -240,7 +253,7 @@ function phaseShare(profile: Profile, phase: string): Share | null {
 }
 
 function BriefingPage() {
-  const { href, search, updateQuery } = useDashboard();
+  const { href, search, updateQuery, updateQueries, roster, period, patch } = useDashboard();
   return <ProfileGate>{(selected, map) => {
     const { profile } = selected.combination;
     const phaseName = search.get("phase") ?? "0-20s";
@@ -252,19 +265,28 @@ function BriefingPage() {
     const fullBuy = profile.economy.by_round_type.find((item) => item.name.toLowerCase().includes("full"));
     const phases = ["0-20s", "20-40s", "40s-plant"].filter((value) => profile.opening.some((item) => item.phase === value));
     const detailHref = shareEvidenceHref(share, href);
-    const filters = <details className="oh-filter-popover"><summary>⌘ FILTERS <span>{search.get("roster") === "current" ? "Current roster" : "All rounds"} · {profile.header.patches.at(-1) ?? "patch n/a"}</span></summary><div className="oh-filter-panel"><label>Roster<select value={search.get("roster") ?? "all"} onChange={(event) => updateQuery("roster", event.target.value)}><option value="all">All rounds</option><option value="current">Current roster</option></select></label><p>Patch and date filters are not available in this export.</p></div></details>;
+    const filterValues = selected.document.filter_values;
+    const filters = <details className="oh-filter-popover"><summary>⌘ FILTERS <span>{roster === "current" ? "Current roster" : "All rounds"} · {period === "all" ? "All time" : `Last ${period === "6m" ? "6" : "3"} months`} · {patch === "latest" ? `Patch ${filterValues.patch.latest ?? "n/a"}` : "All patches"}</span></summary><div className="oh-filter-panel">
+      <label>Roster<select aria-label="Roster filter" value={roster} onChange={(event) => updateQuery("roster", event.target.value === "all" ? "" : event.target.value)}><option value="all">All rounds</option><option value="current">Current roster</option></select></label>
+      <label>Period<select aria-label="Period filter" value={period} onChange={(event) => updateQuery("period", event.target.value === "all" ? "" : event.target.value)}><option value="all">All time</option><option value="3m">Last 3 months · {filterValues.period["3m"]?.since ?? "—"} — {filterValues.period["3m"]?.until ?? "—"}</option><option value="6m">Last 6 months · {filterValues.period["6m"]?.since ?? "—"} — {filterValues.period["6m"]?.until ?? "—"}</option></select></label>
+      <label>Patch<select aria-label="Patch filter" value={patch} onChange={(event) => updateQuery("patch", event.target.value === "all" ? "" : event.target.value)}><option value="all">All patches</option><option value="latest" disabled={!filterValues.patch.latest}>Latest major patch {filterValues.patch.latest ?? "unavailable"}</option></select></label>
+      <button className="oh-button" type="button" onClick={() => updateQueries({ roster: "", period: "", patch: "" })}>Reset filters</button>
+    </div></details>;
     return <div className="oh-page oh-briefing-page">
       <ReliabilityStrip profile={profile} filters={filters} />
       {profile.header.operator_rounds.count === 0 ? <StateMessage title="No Operator rounds in this sample" message="There are no defensive rounds with the Operator for this roster and map, so no Operator patterns can be reported." /> : <>
       {profile.header.warnings.length > 0 && <EdgeTile label="SAMPLE WARNING" color="gold"><ul>{profile.header.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></EdgeTile>}
       <div className="oh-call-layout">
-        <section className="oh-call-card"><div className="oh-call-top"><p className="oh-kicker">THE CALL · DEFENSE</p><SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases.map((value) => ({ value, label: phaseLabels[value] ?? value }))} onChange={(value) => updateQuery("phase", value)} /></div>
+        <section className="oh-call-card"><div className="oh-call-top"><p className="oh-kicker">THE CALL · DEFENSE</p><SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases.map((value) => ({ value, label: phaseLabels[value] ?? value }))} onChange={(value) => updateQueries({ phase: value, spot: "" })} /></div>
           <p className="oh-call-label">THEIR OPERATOR <strong>{phase?.phase === "20-40s" ? "HOLDS" : phase?.phase === "40s-plant" ? "FALLS BACK TO" : "OPENS"}</strong></p>
           <h2 className="oh-zone-hero">{zone?.name ?? "NO POSITION DATA"}</h2>
           <p className="oh-call-summary">{zone ? `${zone.outside_site ? "Outside the site" : "On site or behind"} · ${phaseLabels[phase?.phase ?? "0-20s"] ?? "Opening"}` : "No Operator position was recorded in this phase."}</p>
           <div className="oh-call-count"><MetricLink className="oh-hero-share" href={detailHref}><strong>{share ? `${share.count}/${share.total}` : "—"}</strong><span>ROUNDS IN SAMPLE</span></MetricLink><ShareBar share={share} /></div>
-          {phase?.phase === "0-20s" && zone && <MapByMap rows={opRows} metric={{ kind: "opening", zone: zone.name, share: zone.share }} />}
-          {phase && phase.phase !== "0-20s" && <p className="oh-recency-note">Map-by-map recency is only available for the 0–20 s opening. Later phases are not broken down per round in the export.</p>}
+          {phase && zone && share && <MapByMap rows={opRows} positions={selected.combination.positions} positionRows={rows} metric={phase.phase === "0-20s"
+            ? { kind: "opening", zone: zone.name, share: zone.share }
+            : phase.phase === "20-40s"
+              ? { kind: "holds", share }
+              : { kind: "phase", phase: phase.phase, zone: zone.name, share }} />}
           <div className="oh-call-actions"><Link className="oh-button oh-button-primary" to={href("/positions", { phase: phase?.phase })}>Open the map →</Link><Link className="oh-button" to={href("/rounds", { pattern: share?.pattern, round: undefined })}>See the {share?.count ?? 0} rounds</Link></div>
         </section>
         <TacticalMap map={map} zones={phase?.zones ?? []} selected={zone?.name} title={`${map.map_name} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} />
@@ -295,7 +317,7 @@ function SegmentedControl({ label, value, options, onChange }: { label: string; 
   return <div className="oh-segmented" role="tablist" aria-label={label}>{options.map((item) => <button key={item.value} type="button" role="tab" aria-selected={value === item.value} onClick={() => onChange(item.value)}>{item.label}</button>)}</div>;
 }
 
-function TacticalMap({ map, zones, selected, deaths = false, title, onSelect }: { map: MapDocument; zones: Array<{ name: string; share?: Share; outside_site?: boolean }>; selected?: string; deaths?: boolean; title?: string; onSelect?(name: string): void }) {
+function TacticalMap({ map, zones, selected, deaths = false, title, onSelect, points = [] }: { map: MapDocument; zones: Array<{ name: string; share?: Share; outside_site?: boolean }>; selected?: string; deaths?: boolean; title?: string; onSelect?(name: string): void; points?: Array<{ index: number; row: RoundRow; u: number | null; v: number | null }> }) {
   const imageBounds = useMinimapBounds(map.minimap);
   const crop = mapCrop(map.callouts, 0.03, imageBounds ?? undefined);
   const viewBox = `${crop.x * 1000} ${crop.y * 1000} ${crop.width * 1000} ${crop.height * 1000}`;
@@ -315,8 +337,9 @@ function TacticalMap({ map, zones, selected, deaths = false, title, onSelect }: 
         const className = `${deaths ? "oh-map-death" : "oh-map-point"}${zone.outside_site ? " is-outside" : ""}${selected === zone.name ? " is-selected" : ""}`;
         return <g className={className} key={zone.name} role={onSelect ? "button" : undefined} tabIndex={onSelect ? 0 : undefined} aria-label={`${zone.name}, ${zone.share?.count} of ${zone.share?.total} rounds`} aria-pressed={onSelect ? selected === zone.name : undefined} onClick={onSelect ? () => onSelect(zone.name) : undefined} onKeyDown={onSelect ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(zone.name); } } : undefined}><circle cx={point.u * 1000} cy={point.v * 1000} r={radius} /><text className="oh-map-point-count" x={point.u * 1000} y={point.v * 1000 + 5} textAnchor="middle">{zone.share?.count}</text></g>;
       })}
+      {points.filter((point) => point.u !== null && point.v !== null).map((point) => <circle className="oh-map-round-point" key={`${point.row.game_id}-${point.row.number}-${point.index}`} cx={point.u! * 1000} cy={point.v! * 1000} r="8" role="img" aria-label={`Round ${point.row.number} position where the carrier spent most time`} />)}
     </svg>
-    <p className="oh-map-legend"><span className="oh-legend-dot" /> {deaths ? "Carrier death position" : "Observed player position · not view direction"}</p>
+    <p className={`oh-map-legend${points.length ? " has-round-points" : ""}`}><span className="oh-legend-dot" /> {deaths ? "Carrier death position" : points.length ? "Dot = one round's most-held carrier position · not view direction" : "Observed player position · not view direction"}</p>
   </section>;
 }
 
@@ -349,42 +372,61 @@ function PositionsPage() {
   return <ProfileGate>{(selected, map) => {
     const profile = selected.combination.profile;
     const phase = profile.opening.find((item) => item.phase === phaseQuery) ?? profile.opening[0];
-    const openingRows = combinationRows(selected.document.rows, selected.combination.evidence["header.operator_rounds"]);
-    const openingPhase = phase?.phase === "0-20s";
+    const profileRows = combinationRows(selected.document.rows, selected.combination.evidence["header.operator_rounds"]);
+    const phaseName = phase?.phase ?? "0-20s";
+    const phasePoints = phaseRows(selected.document.rows, selected.combination.positions, phaseName);
+    const openingPhase = phaseName === "0-20s";
     const carrierCounts = new Map<string, number>();
-    for (const row of openingRows) if (row.opening_zone && row.carrier) carrierCounts.set(row.carrier, (carrierCounts.get(row.carrier) ?? 0) + 1);
+    for (const row of profileRows) if (row.carrier) carrierCounts.set(row.carrier, (carrierCounts.get(row.carrier) ?? 0) + 1);
     const carrierNames = [...carrierCounts].sort((a, b) => b[1] - a[1] || alphabetical.compare(a[0], b[0])).map(([name]) => name);
     const topCarriers = carrierNames.slice(0, 2);
-    const counts = openingPhase ? openingCounts(openingRows, { roundType: filterType || undefined, carrier: filterCarrier || undefined, otherCarriers: topCarriers }) : { total: 0, zones: [] };
-    const zones = openingPhase && (filterType || filterCarrier)
+    const filteredPhasePoints = phasePoints.filter(({ row }) => {
+      const selectedCarrier = !filterCarrier || (filterCarrier === "others" ? Boolean(row.carrier && !topCarriers.includes(row.carrier)) : row.carrier === filterCarrier);
+      return (!filterType || row.round_type === filterType) && selectedCarrier;
+    });
+    const counts = openingPhase
+      ? openingCounts(profileRows, { roundType: filterType || undefined, carrier: filterCarrier || undefined, otherCarriers: topCarriers })
+      : (() => {
+        const byZone = new Map<string, Set<string>>();
+        for (const item of filteredPhasePoints) byZone.set(item.zone, new Set([...(byZone.get(item.zone) ?? []), item.row.game_id]));
+        const zones = [...byZone].map(([name, matches]) => ({ name, count: filteredPhasePoints.filter((item) => item.zone === name).length, matches: matches.size, outsideSite: map.callouts.find((callout) => callout.name === name)?.outside_site ?? false })).sort((a, b) => b.count - a.count || alphabetical.compare(a.name, b.name));
+        return { total: filteredPhasePoints.length, zones };
+      })();
+    const zones = (filterType || filterCarrier)
       ? counts.zones.slice(0, 3).map((zone) => ({ name: zone.name, share: makeShare(zone.count, counts.total, profile.header.level, undefined, zone.matches), outside_site: zone.outsideSite ?? map.callouts.find((point) => point.name === zone.name)?.outside_site ?? false }))
       : phase?.zones ?? [];
-    const zoneTotal = openingPhase && (filterType || filterCarrier) ? counts.total : zones[0]?.share.total ?? 0;
-    const visibleOpeningRows = openingRows.filter((row) => row.opening_zone && (!filterType || row.round_type === filterType) && (!filterCarrier || (filterCarrier === "others" ? Boolean(row.carrier && !topCarriers.includes(row.carrier)) : row.carrier === filterCarrier)));
-    const outsideShare = openingPhase && (filterType || filterCarrier)
-      ? { count: visibleOpeningRows.filter((row) => map.callouts.find((point) => point.name === row.opening_zone)?.outside_site).length, total: visibleOpeningRows.length }
+    const zoneTotal = (filterType || filterCarrier) ? counts.total : zones[0]?.share.total ?? 0;
+    const outsideShare = filterType || filterCarrier
+      ? { count: filteredPhasePoints.filter((item) => map.callouts.find((point) => point.name === item.zone)?.outside_site).length, total: filteredPhasePoints.length }
       : phase?.outside_site;
-    const zoneCounts: Array<{ name: string; share: Share; outside_site?: boolean; other?: boolean }> = openingPhase && (filterType || filterCarrier)
-      ? [...zones, ...(counts.zones.length > 3 ? [{ name: "Other zones", share: makeShare(counts.zones.slice(3).reduce((sum, zone) => sum + zone.count, 0), counts.total, profile.header.level, undefined, new Set(visibleOpeningRows.filter((row) => !counts.zones.slice(0, 3).some((zone) => zone.name === row.opening_zone)).map((row) => row.game_id)).size), outside_site: false, other: true }] : [])]
+    const zoneCounts: Array<{ name: string; share: Share; outside_site?: boolean; other?: boolean }> = (filterType || filterCarrier)
+      ? [...zones, ...(counts.zones.length > 3 ? [{ name: "Other zones", share: makeShare(counts.zones.slice(3).reduce((sum, zone) => sum + zone.count, 0), counts.total, profile.header.level, undefined, new Set(filteredPhasePoints.filter((item) => !counts.zones.slice(0, 3).some((zone) => zone.name === item.zone)).map((item) => item.row.game_id)).size), outside_site: false, other: true }] : [])]
       : zonesWithOther(zones, zoneTotal).map((item) => {
         const sourceZone = zones.find((zone) => zone.name === item.name);
         const matches = item.other
-          ? new Set(visibleOpeningRows.filter((row) => !zones.some((zone) => zone.name === row.opening_zone)).map((row) => row.game_id)).size
+          ? new Set(phasePoints.filter((point) => !zones.some((zone) => zone.name === point.zone)).map((point) => point.row.game_id)).size
           : sourceZone?.share.matches ?? 0;
         return { name: item.name, share: makeShare(item.count, zoneTotal, profile.header.level, sourceZone?.share.pattern, matches), outside_site: item.outsideSite ?? false, other: item.other };
       });
     const activeName = selectedZone || zones[0]?.name;
     const active = zoneCounts.find((zone) => zone.name === activeName) ?? zoneCounts[0];
-    const filteredRows = visibleOpeningRows.filter((row) => row.opening_zone === active?.name).sort((a, b) => b.date.localeCompare(a.date) || b.number - a.number).slice(0, 4);
+    const activeRows = filteredPhasePoints.filter((item) => active?.other
+      ? !zones.some((zone) => zone.name === item.zone)
+      : item.zone === active?.name).map((item) => item.row);
+    const filteredRows = activeRows.sort((a, b) => b.date.localeCompare(a.date) || b.number - a.number).slice(0, 4);
     const phases = profile.opening.map((item) => ({ value: item.phase, label: phaseLabels[item.phase] ?? item.phase }));
-    const phaseFilter = openingPhase ? <div className="oh-filter-chips"><strong>FILTER · 0–20 S</strong><div><FilterChip label="All rounds" active={!filterType && !filterCarrier} onClick={() => updateQueries({ buy: "", carrier: "" })} />{[{ value: "full", label: "Full buy" }, { value: "force", label: "Forced" }, { value: "eco", label: "Eco" }].map((item) => <FilterChip key={item.value} label={item.label} active={filterType === item.value} onClick={() => updateQueries({ carrier: "", buy: filterType === item.value ? "" : item.value })} />)}<span className="oh-filter-divider" />{topCarriers.map((carrier) => <FilterChip key={carrier} label={carrier} active={filterCarrier === carrier} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === carrier ? "" : carrier })} />)}{carrierNames.length > 2 && <FilterChip label="Others" active={filterCarrier === "others"} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === "others" ? "" : "others" })} />}</div><p>{filterType || filterCarrier ? `Showing ${counts.total} of ${openingRows.filter((row) => row.opening_zone).length} opening rounds.` : "Split the opening by buy type or by who carries the Op."}</p></div>
-      : <div className="oh-filter-chips is-disabled"><strong>FILTER · 0–20 S</strong><p>Filters apply to the 0–20 s opening only: later phases are not broken down per round in the export.</p></div>;
-    return <div className="oh-page"><PageHeader number="02 · POSITIONS" title="WHERE THE OPERATOR PLAYS" subtitle="Observed player positions by round phase. No view angles are inferred." aside={<SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases} onChange={(value) => updateQuery("phase", value)} />} />
-      <ProfileSampleLine profile={profile} />{phaseFilter}<div className="oh-position-layout"><TacticalMap map={map} zones={zones} selected={activeName} title={`${map.map_name} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} onSelect={(name) => updateQuery("spot", name)} />
+    const phaseFilter = <div className="oh-filter-chips"><strong>FILTER · {phaseLabels[phaseName] ?? phaseName}</strong><div><FilterChip label="All rounds" active={!filterType && !filterCarrier} onClick={() => updateQueries({ buy: "", carrier: "", spot: "" })} />{[{ value: "eco", label: "Eco" }, { value: "force", label: "Forced" }, { value: "full", label: "Full buy" }, { value: "pistol", label: "Pistol" }].map((item) => <FilterChip key={item.value} label={item.label} active={filterType === item.value} onClick={() => updateQueries({ carrier: "", buy: filterType === item.value ? "" : item.value, spot: "" })} />)}<span className="oh-filter-divider" />{topCarriers.map((carrier) => <FilterChip key={carrier} label={carrier} active={filterCarrier === carrier} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === carrier ? "" : carrier, spot: "" })} />)}{carrierNames.length > 2 && <FilterChip label="Others" active={filterCarrier === "others"} onClick={() => updateQueries({ buy: "", carrier: filterCarrier === "others" ? "" : "others", spot: "" })} />}</div><p>{filterType || filterCarrier ? `Showing ${counts.total} of ${phasePoints.length} positioned rounds in this phase.` : "Split the phase by buy type or by who carries the Op."}</p></div>;
+    const selectedMetric = active && !filterType && !filterCarrier
+      ? openingPhase
+        ? { kind: "opening" as const, zone: active.name, share: active.share }
+        : { kind: "phase" as const, phase: phaseName, zone: active.name, share: active.share }
+      : undefined;
+    return <div className="oh-page"><PageHeader number="02 · POSITIONS" title="WHERE THE OPERATOR PLAYS" subtitle="Observed player positions by round phase. No view angles are inferred." aside={<SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases} onChange={(value) => updateQueries({ phase: value, spot: "" })} />} />
+      <ProfileSampleLine profile={profile} />{phaseFilter}<div className="oh-position-layout"><TacticalMap map={map} zones={zones} points={filteredPhasePoints} selected={activeName} title={`${map.map_name} · ${phaseLabels[phaseName]}`} onSelect={(name) => updateQuery("spot", name)} />
         <aside className="oh-selected-spot"><section className="oh-spots-card"><div className="oh-subhead"><strong>SPOTS · {phaseLabels[phase?.phase ?? "0-20s"]}</strong><span>{zoneTotal} rounds</span></div>{zoneCounts.map((zone) => <button className={`oh-spot-row${zone.name === activeName ? " is-selected" : ""}${zone.other ? " is-other" : ""}`} key={zone.name} type="button" aria-pressed={zone.name === activeName} onClick={() => updateQuery("spot", zone.name)}><span><strong>{zone.name}</strong><small>{zone.other ? "Other zones" : zone.outside_site ? "Outside" : "On site"}</small></span><b>{zone.share.count}/{zone.share.total}</b><ShareBar share={zone.share} color={zone.name === activeName ? "op" : "purple"} /></button>)}
           <div className="oh-position-totals"><EdgeTile label="OUTSIDE THE SITE" color="op" value={`${outsideShare?.count ?? 0}/${outsideShare?.total ?? 0}`} /><EdgeTile label="ON SITE OR BEHIND" color="purple" value={`${Math.max(0, (outsideShare?.total ?? 0) - (outsideShare?.count ?? 0))}/${outsideShare?.total ?? 0}`} /></div></section>
-          <section className="oh-selected-card"><p className="oh-kicker">SELECTED SPOT</p><h2>{active?.name ?? "No position data"}</h2><strong>{active ? `${active.share.count}/${active.share.total}` : "—"}</strong>{active && <p className="oh-selected-meta">{active.share.matches} matches · {active.share.level} sample</p>}{openingPhase && !filterType && !filterCarrier && active && <p>{openingRows.filter((row) => row.opening_zone === active.name && row.carrier === profile.header.main_carrier?.name).length} rounds carried by {profile.header.main_carrier?.name ?? "the main carrier"}.</p>}
-            {openingPhase && !filterType && !filterCarrier && active && <EdgeTile label="BY MAP · NEWEST FIRST" color="op"><MapByMap compact rows={openingRows} metric={{ kind: "opening", zone: active.name, share: active.share }} /></EdgeTile>}
+          <section className="oh-selected-card"><p className="oh-kicker">SELECTED SPOT</p><h2>{active?.name ?? "No position data"}</h2><strong>{active ? `${active.share.count}/${active.share.total}` : "—"}</strong>{active && <p className="oh-selected-meta">{active.share.matches} matches · {active.share.level} sample</p>}{active && <p>{filteredPhasePoints.filter((point) => point.zone === active.name && point.row.carrier === profile.header.main_carrier?.name).length} rounds carried by {profile.header.main_carrier?.name ?? "the main carrier"} in this phase.</p>}
+            {selectedMetric && <EdgeTile label="BY MAP · NEWEST FIRST" color="op"><MapByMap compact rows={profileRows} positions={selected.combination.positions} positionRows={selected.document.rows} metric={selectedMetric} /></EdgeTile>}
             <h3>RECENT ROUNDS</h3>{filteredRows.length ? filteredRows.map((row) => <RoundMiniRow key={`${row.game_id}-${row.number}`} row={row} onOpen={() => openRound(row, active?.share.pattern)} />) : <p className="oh-muted">No rounds are available for this spot.</p>}
             {active?.share.pattern && <Link className="oh-text-link" to={href("/rounds", { pattern: active.share.pattern, round: undefined })}>All {active.share.count} rounds behind this spot →</Link>}
             {active && !active.share.pattern && <p className="oh-muted">Showing up to four matching rounds; this filtered split has no separate evidence pattern in the export.</p>}
@@ -498,7 +540,7 @@ function RoundsPage() {
 }
 
 function RoundReplay({ selected, map, hasReplay }: { selected?: { row: RoundRow; matched: boolean }; map: MapDocument; hasReplay: boolean }) {
-  const { source, teamId, mapName, roster } = useDashboard();
+  const { source, teamId, mapName, profileFilters } = useDashboard();
   const [replay, setReplay] = useState<Replay | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "missing" | "error">("idle");
   const roundKey = selected ? replayRoundKey(selected.row.game_id, selected.row.number) : "";
@@ -506,13 +548,13 @@ function RoundReplay({ selected, map, hasReplay }: { selected?: { row: RoundRow;
     if (!selected || !hasReplay) { setReplay(null); setState(roundKey ? "missing" : "idle"); return; }
     let active = true;
     setState("loading");
-    source.getRoundReplay(teamId, mapName, { roster }, selected.row.game_id, selected.row.number).then((value) => {
+    source.getRoundReplay(teamId, mapName, profileFilters, selected.row.game_id, selected.row.number).then((value) => {
       if (active) { setReplay(value); setState("idle"); }
     }).catch((error: unknown) => {
       if (active) { setReplay(null); setState(error instanceof Error && error.name === "MissingDataError" ? "missing" : "error"); }
     });
     return () => { active = false; };
-  }, [hasReplay, mapName, roster, roundKey, selected, source, teamId]);
+  }, [hasReplay, mapName, profileFilters, roundKey, selected, source, teamId]);
   return <aside className="oh-replay-card"><p className="oh-kicker">2D REPLAY</p>{selected ? <><h2>R{selected.row.number} · VS {selected.row.rival}</h2><span className={`oh-pattern-pill${selected.matched ? " is-match" : ""}`}>{selected.matched ? "Fits the pattern" : "Exception"}</span>{state === "loading" && <p role="status">Loading replay…</p>}{state === "missing" && <p>Replay not in this export.</p>}{state === "error" && <p role="alert">Could not load this replay.</p>}{replay && <DashboardReplayPlayer map={map} replay={replay} />}</> : <p>Select a round to view its replay. Replay availability is limited to the exported sample.</p>}</aside>;
 }
 

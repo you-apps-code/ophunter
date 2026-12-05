@@ -143,6 +143,12 @@ def test_opening_zone_and_whether_it_holds() -> None:
     assert str(first.outside_site) == "2/3" and first.holds_opening_zone is None
     holds_share = opening["20-40s"].holds_opening_zone
     assert holds_share is not None and str(holds_share) == "2/3"
+    positions = p.positions[("g-1", 1)]
+    assert [(item.phase, item.zone, item.x, item.y) for item in positions] == [
+        ("0-20s", "A Main", 4000.0, 0.0),
+        ("20-40s", "A Main", 4000.0, 0.0),
+        ("40s-plant", "A Main", 4000.0, 0.0),
+    ]
 
 
 def test_first_kill_outcomes_and_carrier_deaths() -> None:
@@ -193,6 +199,7 @@ def test_team_without_operator_still_has_a_header() -> None:
     p = build_profile([make_round(1, carrier=None)], "t-def", GEOMETRY)
     assert p is not None
     assert str(p.header.operator_rounds) == "0/1" and p.header.main_carrier is None
+    assert p.positions == {}
     assert p.opening == ()
     assert any("Economy" in line for line in profile_lines(p))
 

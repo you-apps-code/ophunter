@@ -1,10 +1,12 @@
 """Deterministic, static JSON exports for the web application."""
 
+import calendar
 import json
+import re
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -16,8 +18,16 @@ from ophunter.queries import MapData, NoDefenseRounds, find_team, load_map, prof
 from ophunter.replay import build_replay, replay_to_dict
 from ophunter.rounds import Round
 
-SCHEMA_VERSION = 1
-COMBINATIONS = ("roster=all", "roster=current")
+SCHEMA_VERSION = 2
+ROSTERS = ("all", "current")
+PERIODS = ("all", "6m", "3m")
+PATCHES = ("all", "latest")
+COMBINATIONS = tuple(
+    f"roster={roster}&period={period}&patch={patch}"
+    for roster in ROSTERS
+    for period in PERIODS
+    for patch in PATCHES
+)
 HEADLINE_REPLAY_LIMIT = 3
 
 
@@ -71,6 +81,60 @@ def _unit_point(point: Sequence[float] | None) -> list[float] | None:
     if point is None or len(point) != 2 or any(not 0.0 <= value <= 1.0 for value in point):
         return None
     return [round(point[0], 5), round(point[1], 5)]
+
+
+def _subtract_months(day: date, months: int) -> date:
+    month_index = day.year * 12 + day.month - 1 - months
+    year, month = divmod(month_index, 12)
+    month += 1
+    last_day = calendar.monthrange(year, month)[1]
+    return day.replace(year=year, month=month, day=min(day.day, last_day))
+
+
+def _latest_major_patch(patches: Sequence[str]) -> str | None:
+    majors = [
+        int(match.group(1)) for patch in patches if (match := re.match(r"^(\d+)(?:\.|$)", patch))
+    ]
+    return str(max(majors)) if majors else None
+
+
+def _filter_values(last_date: str, latest_patch: str | None) -> dict[str, Any]:
+    last_day = date.fromisoformat(last_date)
+    return {
+        "period": {
+            period: {
+                "since": _subtract_months(last_day, months).isoformat(),
+                "until": last_day.isoformat(),
+            }
+            for period, months in (("6m", 6), ("3m", 3))
+        },
+        "patch": {"latest": latest_patch},
+    }
+
+
+def _combination_positions(
+    profile: Profile,
+    row_indexes: Mapping[tuple[str, int], int],
+    map_data: MapData,
+) -> list[dict[str, Any]]:
+    result = []
+    for key, presences in profile.positions.items():
+        row = row_indexes.get(key)
+        if row is None:
+            continue
+        for item in presences:
+            u, v = map_data.geometry.calibration.to_unit(item.x, item.y)
+            point = _unit_point((u, v))
+            result.append(
+                {
+                    "row": row,
+                    "phase": item.phase,
+                    "zone": item.zone,
+                    "u": point[0] if point else None,
+                    "v": point[1] if point else None,
+                }
+            )
+    return result
 
 
 def _replay_json(round_data: Round, map_data: MapData) -> dict[str, Any]:
@@ -159,11 +223,34 @@ def _profile_file(
     rosters: Mapping[str, LatestRoster],
 ) -> dict[str, Any] | None:
     profiles: dict[str, Profile] = {}
+    try:
+        base_profile = profile_for_team(settings, map_data, team_id, roster="all", rosters=rosters)
+    except NoDefenseRounds:
+        return None
+
+    last_date = base_profile.header.last_date
+    if last_date is None:
+        return None
+    filter_values = _filter_values(last_date, _latest_major_patch(base_profile.header.patches))
     for combination in COMBINATIONS:
-        roster = combination.split("=", 1)[1]
+        parts = dict(component.split("=", 1) for component in combination.split("&"))
+        if combination == "roster=all&period=all&patch=all":
+            profiles[combination] = base_profile
+            continue
+        roster = parts["roster"]
+        period = parts["period"]
+        patch = parts["patch"]
+        period_dates = filter_values["period"].get(period, {})
         try:
             profiles[combination] = profile_for_team(
-                settings, map_data, team_id, roster=roster, rosters=rosters
+                settings,
+                map_data,
+                team_id,
+                since=period_dates.get("since"),
+                until=period_dates.get("until"),
+                patch=filter_values["patch"].get("latest") if patch == "latest" else None,
+                roster=roster,
+                rosters=rosters,
             )
         except NoDefenseRounds:
             continue
@@ -200,20 +287,20 @@ def _profile_file(
         if key in rounds_by_key
     }
     combinations: dict[str, Any] = {}
-    required_replays: set[tuple[str, int]] = set()
-    replay_keys = {path: key for key, path in round_paths.items()}
     team_name = ""
     for combination, profile in profiles.items():
         team_name = profile.header.team_name
         headline, replay_refs = _headline_replays(profile, round_paths)
-        for refs in replay_refs.values():
-            for path in (*refs["matches"], *refs["exceptions"]):
-                required_replays.add(replay_keys[path])
+        round_replays = {
+            f"{key[0]}:{key[1]}": round_paths[key] for key in profile.rows if key in round_paths
+        }
         combinations[combination] = {
             "headline": headline,
             "profile": profile_to_dict(profile),
             "evidence": _evidence_document(profile, row_indexes),
             "replays": replay_refs,
+            "round_replays": round_replays,
+            "positions": _combination_positions(profile, row_indexes, map_data),
         }
 
     team_file = f"teams/{_component(team_id)}/{_component(map_data.map_name)}.json"
@@ -223,12 +310,12 @@ def _profile_file(
             "team_id": team_id,
             "map_name": map_data.map_name,
             "current_roster_date": current_roster_date,
+            "filter_values": filter_values,
             "rows": rows,
             "combinations": combinations,
         },
     )
-    for key in sorted(required_replays):
-        replay_path = round_paths[key]
+    for key, replay_path in round_paths.items():
         _write_json(output / replay_path, _replay_json(rounds_by_key[key], map_data))
 
     representative = profiles[COMBINATIONS[0]]
@@ -291,6 +378,7 @@ def export_full(
             "mode": "full",
             "maps": map_manifest,
             "combinations": list(COMBINATIONS),
+            "filters": {"roster": list(ROSTERS), "period": list(PERIODS), "patch": list(PATCHES)},
             "teams_path": "teams.json",
         },
     )

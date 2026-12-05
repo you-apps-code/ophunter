@@ -14,7 +14,7 @@ deductions say so in their names.
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -300,6 +300,8 @@ class Profile:
     """Every defense round of the profile."""
     evidence: dict[str, Evidence]
     """Pattern ID -> the rounds behind that figure."""
+    positions: dict[RoundKey, tuple[Presence, ...]] = field(default_factory=dict)
+    """The selected carrier's observed positions by phase for each Operator round."""
 
 
 def profile_to_dict(p: Profile) -> dict[str, Any]:
@@ -674,7 +676,8 @@ def build_profile(
         round_key(r): _row(r, team_id, carriers.get(round_key(r)), where.get(round_key(r), {}))
         for r in defense
     }
-    return Profile(header, opening, first_kill, economy, rows, rec.evidence)
+    positions = {round_key(r): tuple(where[round_key(r)].values()) for r in op_rounds}
+    return Profile(header, opening, first_kill, economy, rows, rec.evidence, positions)
 
 
 # --- Evidence ----------------------------------------------------------------------------------

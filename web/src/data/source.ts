@@ -9,7 +9,7 @@ import type {
   TeamMapDocument,
   TeamSummary,
 } from "./types";
-import { replayRoundKey } from "./types";
+import { combinationKey, replayRoundKey } from "./types";
 
 const DATA_ROOT = "/data";
 
@@ -62,7 +62,7 @@ export function createDataSource(fetcher: typeof fetch = fetch): DataSource {
     filters: ProfileFilters,
   ): Promise<SelectedProfile> {
     const document = await getTeamDocument(team, map);
-    const key = `roster=${filters.roster}`;
+    const key = combinationKey(filters);
     const combination = document.combinations[key];
     if (!combination) throw new MissingDataError(`No exported combination for ${key}`);
     return { document, combination };
@@ -107,7 +107,7 @@ export function createDataSource(fetcher: typeof fetch = fetch): DataSource {
     async getRoundReplay(team, map, filters, gameId, round): Promise<Replay> {
       const selected = await getProfile(team, map, filters);
       const key = replayRoundKey(gameId, round);
-      const path = Object.values(selected.combination.replays)
+      const path = selected.combination.round_replays[key] ?? Object.values(selected.combination.replays)
         .flatMap((references) => [...references.matches, ...references.exceptions])
         .find((reference) => {
           const file = reference.split("/").at(-1);

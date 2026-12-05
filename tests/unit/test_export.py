@@ -1,7 +1,7 @@
 import json
 import os
 import shutil
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -9,7 +9,13 @@ import pytest
 from ophunter import cli
 from ophunter.cli import main
 from ophunter.config import Settings
-from ophunter.export import DemoExportNotConfigured, export_demo, export_full
+from ophunter.export import (
+    COMBINATIONS,
+    DemoExportNotConfigured,
+    _subtract_months,
+    export_demo,
+    export_full,
+)
 from ophunter.maps import Callout, MapCalibration, save_calibration
 from ophunter.rounds import PlayerRound, Round, TeamRound, Track
 from ophunter.store import save_rounds
@@ -29,7 +35,14 @@ CALIBRATION = MapCalibration(
 )
 
 
-def _round(number: int, x: float) -> Round:
+def _round(
+    number: int,
+    x: float,
+    *,
+    game_id: str = "game-1",
+    day: str | None = None,
+    patch: str = "1.0",
+) -> Round:
     defenders = tuple(
         PlayerRound(f"d{i}", f"D{i}", "t-def", "jett", 9000, 5000, False, i == 1, False)
         for i in range(1, 6)
@@ -40,11 +53,15 @@ def _round(number: int, x: float) -> Round:
     )
     return Round(
         series_id="series-1",
-        game_id="game-1",
+        game_id=game_id,
         map_name="testmap",
-        patch="1.0",
+        patch=patch,
         number=number,
-        action_started_at=datetime(2026, 1, number, tzinfo=UTC).timestamp(),
+        action_started_at=(
+            datetime.fromisoformat(day).replace(tzinfo=UTC).timestamp()
+            if day
+            else datetime(2026, 1, number, tzinfo=UTC).timestamp()
+        ),
         duration=60.0,
         teams=(
             TeamRound("t-def", "Invented Defenders", "defender"),
@@ -78,13 +95,19 @@ def _file_map(path: Path) -> dict[str, bytes]:
     }
 
 
-def test_full_export_normalizes_rows_and_writes_only_referenced_replays(tmp_path: Path) -> None:
+def test_full_export_normalizes_rows_and_writes_every_defense_replay(tmp_path: Path) -> None:
     settings = _fixture_data(tmp_path)
     output = export_full(settings, ["testmap"], ["t-def"])
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["mode"] == "full"
-    assert manifest["schema_version"] == 1
-    assert manifest["combinations"] == ["roster=all", "roster=current"]
+    assert manifest["schema_version"] == 2
+    assert manifest["combinations"] == list(COMBINATIONS)
+    assert len(manifest["combinations"]) == 12
+    assert manifest["filters"] == {
+        "roster": ["all", "current"],
+        "period": ["all", "6m", "3m"],
+        "patch": ["all", "latest"],
+    }
     assert "roster_reference_date" not in manifest["maps"]["testmap"]
 
     [team] = json.loads((output / "teams.json").read_text(encoding="utf-8"))
@@ -94,7 +117,7 @@ def test_full_export_normalizes_rows_and_writes_only_referenced_replays(tmp_path
     assert team["current_roster_date"] == payload["current_roster_date"] == "2026-01-02"
     assert len(payload["rows"]) == 2
     assert payload["rows"][0]["number"] == 1
-    combination = payload["combinations"]["roster=all"]
+    combination = payload["combinations"]["roster=all&period=all&patch=all"]
     pattern = combination["headline"]["pattern"]
     assert pattern == "opening.0-20s.zone.a-main"
     evidence = combination["evidence"][pattern]
@@ -104,12 +127,72 @@ def test_full_export_normalizes_rows_and_writes_only_referenced_replays(tmp_path
     replay_refs = combination["replays"][pattern]
     assert len(replay_refs["matches"]) == 1
     assert len(replay_refs["exceptions"]) == 1
+    assert len(combination["round_replays"]) == 2
+    assert set(combination["round_replays"]) == {"game-1:1", "game-1:2"}
+    assert len(combination["positions"]) == 6
+    assert all(
+        0 <= position[axis] <= 1 for position in combination["positions"] for axis in ("u", "v")
+    )
+    assert payload["filter_values"] == {
+        "period": {
+            "6m": {"since": "2025-07-02", "until": "2026-01-02"},
+            "3m": {"since": "2025-10-02", "until": "2026-01-02"},
+        },
+        "patch": {"latest": "1"},
+    }
     replay = json.loads((output / replay_refs["matches"][0]).read_text(encoding="utf-8"))
     assert all(
         set(sample) == {"t", "u", "v"} and 0 <= sample["u"] <= 1 and 0 <= sample["v"] <= 1
         for track in replay["tracks"]
         for sample in track["samples"]
     )
+
+
+def test_export_precomputes_period_and_patch_combinations_and_omits_empty_ones(
+    tmp_path: Path,
+) -> None:
+    settings = _fixture_data(tmp_path)
+    save_rounds(
+        settings.cache_dir / "rounds" / "testmap" / "series-1.json",
+        [
+            _round(1, 4000.0, game_id="old", day="2025-01-02", patch="12.03"),
+            _round(1, 6000.0, game_id="mid", day="2026-05-01", patch="11.02"),
+            _round(1, 20000.0, game_id="latest", day="2026-06-20", patch="11.08"),
+        ],
+    )
+    output = export_full(settings, ["testmap"], ["t-def"])
+    [team] = json.loads((output / "teams.json").read_text(encoding="utf-8"))
+    payload = json.loads((output / team["path"]).read_text(encoding="utf-8"))
+    combinations = payload["combinations"]
+    all_key = "roster=all&period=all&patch=all"
+    recent_key = "roster=all&period=3m&patch=all"
+    patch_key = "roster=all&period=all&patch=latest"
+    empty_key = "roster=all&period=3m&patch=latest"
+    assert len(combinations) == 8
+    recent_indices = combinations[recent_key]["evidence"]["header.operator_rounds"]["rounds"]
+    recent_games = [payload["rows"][index]["game_id"] for index in recent_indices]
+    assert recent_games == ["mid", "latest"]
+    patch_indices = combinations[patch_key]["evidence"]["header.operator_rounds"]["rounds"]
+    patch_games = [payload["rows"][index]["game_id"] for index in patch_indices]
+    assert patch_games == ["old"]
+    assert empty_key not in combinations
+    assert "roster=all&period=6m&patch=latest" not in combinations
+    assert all_key in combinations
+    assert payload["filter_values"] == {
+        "period": {
+            "6m": {"since": "2025-12-20", "until": "2026-06-20"},
+            "3m": {"since": "2026-03-20", "until": "2026-06-20"},
+        },
+        "patch": {"latest": "12"},
+    }
+    assert set(combinations[all_key]["round_replays"]) == {"old:1", "mid:1", "latest:1"}
+    latest_points = [item for item in combinations[all_key]["positions"] if item["row"] == 2]
+    assert latest_points and all(item["u"] is None and item["v"] is None for item in latest_points)
+
+
+def test_period_windows_subtract_calendar_months_and_clamp_month_ends() -> None:
+    assert _subtract_months(date(2024, 8, 31), 6) == date(2024, 2, 29)
+    assert _subtract_months(date(2026, 6, 20), 3) == date(2026, 3, 20)
 
 
 def test_demo_export_fails_closed_and_full_export_stays_in_cache(tmp_path: Path) -> None:

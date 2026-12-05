@@ -40,21 +40,22 @@ function fixtureSource(): DataSource {
   const mapDocument = map as MapDocument;
   const matchingReplay = roundOne as Replay;
   const exceptionReplay = roundTwo as Replay;
-  const selected: SelectedProfile = { document, combination: document.combinations["roster=all"] };
+  const selected: SelectedProfile = { document, combination: document.combinations["roster=all&period=all&patch=all"] };
   return {
     async getManifest() {
       return {
-        schema_version: 1,
+        schema_version: 2,
         mode: "full",
         maps: { testmap: { path: "maps/testmap.json", last_date: "2026-01-02" } },
-        combinations: ["roster=all", "roster=current"],
+        combinations: ["roster=all&period=all&patch=all"],
+        filters: { roster: ["all", "current"], period: ["all", "6m", "3m"], patch: ["all", "latest"] },
         teams_path: "teams.json",
       };
     },
     async getTeams() { return teamList; },
     async getMap() { return mapDocument; },
     async getProfile(): Promise<SelectedProfile> { return selected; },
-    async getEvidence(_team, _map, _filters, pattern): Promise<EvidenceResult> {
+  async getEvidence(_team, _map, _filters, pattern): Promise<EvidenceResult> {
       const evidence = selected.combination.evidence[pattern];
       const matched = new Set(evidence.matched);
       return {
@@ -125,7 +126,7 @@ describe("Proposal 3 coach dashboard", () => {
     fireEvent.click(phase);
     await waitFor(() => expect(window.location.search).toContain("phase=20-40s"));
     expect(phase.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByText(/not broken down per round in the export/)).toBeTruthy();
+    expect(screen.getByText(/one round's most-held carrier position/)).toBeTruthy();
   });
 
   it("filters 0–20 second positions by buy type", async () => {
@@ -133,7 +134,17 @@ describe("Proposal 3 coach dashboard", () => {
     renderDashboard();
     fireEvent.click(await screen.findByRole("button", { name: "Full buy" }));
     await waitFor(() => expect(window.location.search).toContain("buy=full"));
-    expect(screen.getByText(/Showing \d+ of \d+ opening rounds/)).toBeTruthy();
+    expect(screen.getByText(/Showing \d+ of \d+ positioned rounds in this phase/)).toBeTruthy();
+  });
+
+  it("filters later-phase positions by buy type and renders per-round dots", async () => {
+    window.history.replaceState(null, "", "/positions?team=t-def&map=testmap");
+    renderDashboard();
+    fireEvent.click(await screen.findByRole("tab", { name: "20–40 s" }));
+    fireEvent.click(screen.getByRole("button", { name: "Full buy" }));
+    await waitFor(() => expect(window.location.search).toContain("phase=20-40s"));
+    expect(window.location.search).toContain("buy=full");
+    expect(screen.getByRole("img", { name: /Round 1 position where the carrier spent most time/ })).toBeTruthy();
   });
 
   it("filters evidence matches and loads the selected replay", async () => {
@@ -145,6 +156,36 @@ describe("Proposal 3 coach dashboard", () => {
     fireEvent.click(firstRound!);
     expect(await screen.findByRole("slider", { name: "Replay position" })).toBeTruthy();
     expect(screen.getByText("Op kill")).toBeTruthy();
+  });
+
+  it("loads a replay from a non-headline round", async () => {
+    const source = fixtureSource();
+    const replayRequest = vi.spyOn(source, "getRoundReplay");
+    window.history.replaceState(null, "", "/rounds?team=t-def&map=testmap");
+    renderDashboard(source);
+    const secondRound = (await screen.findAllByRole("button", { name: /R2 ·/ }))[0];
+    fireEvent.click(secondRound);
+    expect(await screen.findByRole("slider", { name: "Replay position" })).toBeTruthy();
+    expect(replayRequest).toHaveBeenCalledWith("t-def", "testmap", { roster: "all", period: "all", patch: "all" }, "game-1", 2);
+  });
+
+  it("applies period and patch filters and resets when a combination is missing", async () => {
+    const source = fixtureSource();
+    const profileRequest = vi.spyOn(source, "getProfile");
+    profileRequest.mockImplementation(async (team, mapName, filters) => {
+      if (filters.period === "3m" && filters.patch === "latest") throw new MissingDataError("No exported combination");
+      return fixtureSource().getProfile(team, mapName, filters);
+    });
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    fireEvent.change(await screen.findByRole("combobox", { name: "Period filter" }), { target: { value: "3m" } });
+    await waitFor(() => expect(window.location.search).toContain("period=3m"));
+    expect(profileRequest).toHaveBeenLastCalledWith("t-def", "testmap", { roster: "all", period: "3m", patch: "all" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Patch filter" }), { target: { value: "latest" } });
+    await waitFor(() => expect(window.location.search).toContain("patch=latest"));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset filters" }));
+    await waitFor(() => expect(window.location.search).not.toContain("period="));
+    expect(window.location.search).not.toContain("patch=");
   });
 
   it("stores IGL notes locally when the development endpoint is unavailable", async () => {
@@ -162,7 +203,7 @@ describe("Proposal 3 coach dashboard", () => {
     const source: DataSource = {
       ...fixtureSource(),
       async getProfile() {
-        const selected = await fixtureSource().getProfile("t-def", "testmap", { roster: "all" });
+        const selected = await fixtureSource().getProfile("t-def", "testmap", { roster: "all", period: "all", patch: "all" });
         const combination = {
           ...selected.combination,
           profile: {

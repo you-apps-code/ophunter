@@ -122,6 +122,7 @@ body { overflow-x: hidden; }
 .oh-map-card svg > g > circle { fill: var(--oh-callout-dot); }
 .oh-map-card svg > g > text { fill: var(--oh-callout-text); font: 12px "Rubik", sans-serif; }
 .oh-map-point circle { fill: rgb(255 84 101 / 65%); stroke: rgb(255 84 101 / 26%); stroke-width: 7px; filter: drop-shadow(0 0 15px rgb(255 84 101 / 50%)); }
+.oh-map-round-point { fill: #FFE083; stroke: #1B1A28; stroke-width: 2px; filter: drop-shadow(0 0 5px rgb(255 224 131 / 80%)); }
 .oh-map-point.is-selected circle { fill: rgb(255 84 101 / 95%); stroke: #ffc2c8; stroke-dasharray: 6 4; stroke-width: 2px; }
 .oh-map-death circle { fill: rgb(90 184 255 / 70%); stroke: rgb(90 184 255 / 30%); stroke-width: 7px; filter: drop-shadow(0 0 13px rgb(90 184 255 / 45%)); }
 .oh-map-point.is-outside circle { stroke: #FFC2C8; stroke-dasharray: 6 5; stroke-width: 2px; }
@@ -130,6 +131,7 @@ body { overflow-x: hidden; }
 .oh-map-card svg > g > .oh-map-point-count { fill: white; font: 700 14px "Rubik", sans-serif; pointer-events: none; }
 .oh-map-legend { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: var(--oh-muted); font-size: 11px; }
 .oh-legend-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--oh-op); box-shadow: 0 0 9px var(--oh-op); }
+.oh-map-legend.has-round-points .oh-legend-dot { background: #FFE083; box-shadow: 0 0 9px rgb(255 224 131 / 80%); }
 .oh-reads { margin-top: 20px; }
 .oh-read-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .oh-read-card { min-width: 0; display: flex; flex-direction: column; gap: 13px; padding: 19px; border-radius: 24px; color: var(--oh-text); transition: transform .17s ease; }

@@ -76,9 +76,11 @@ def test_phase_zone_is_where_most_time_is_spent() -> None:
     r = make_round(((0.0, 4000.0, 0.0), (5.0, 6000.0, 0.0), (20.0, 4000.0, 0.0)), duration=45.0)
     by_phase = {p.phase: p for p in presence(r, "p1", MapGeometry(CALIBRATION))}
     assert (by_phase["0-20s"].zone, by_phase["0-20s"].zone_seconds) == ("A Site", 15.0)
+    assert (by_phase["0-20s"].x, by_phase["0-20s"].y) == (6000.0, 0.0)
     assert by_phase["0-20s"].outside_site is False
     assert by_phase["20-40s"].zone == "A Main" and by_phase["20-40s"].outside_site is True
     assert by_phase["40s-plant"].alive_seconds == pytest.approx(5.0)
+    assert (by_phase["40s-plant"].x, by_phase["40s-plant"].y) == (4000.0, 0.0)
 
 
 def test_dead_players_have_no_later_presence() -> None:

@@ -32,10 +32,11 @@ function fixtureSource(): DataSource {
   return {
     async getManifest() {
       return {
-        schema_version: 1,
+        schema_version: 2,
         mode: "full",
         maps: { testmap: { path: "maps/testmap.json", last_date: "2026-01-02" } },
-        combinations: ["roster=all", "roster=current"],
+        combinations: ["roster=all&period=all&patch=all"],
+        filters: { roster: ["all", "current"], period: ["all", "6m", "3m"], patch: ["all", "latest"] },
         teams_path: "teams.json",
       };
     },
@@ -46,10 +47,10 @@ function fixtureSource(): DataSource {
       return mapDocument;
     },
     async getProfile(): Promise<SelectedProfile> {
-      return { document, combination: document.combinations["roster=all"] };
+      return { document, combination: document.combinations["roster=all&period=all&patch=all"] };
     },
     async getEvidence(_team, _map, _filters, pattern): Promise<EvidenceResult> {
-      const evidence = document.combinations["roster=all"].evidence[pattern];
+      const evidence = document.combinations["roster=all&period=all&patch=all"].evidence[pattern];
       const matched = new Set(evidence.matched);
       return {
         label: evidence.label,

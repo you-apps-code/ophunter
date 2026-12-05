@@ -1,5 +1,7 @@
 export type SampleLevel = "low" | "medium" | "solid";
 export type RosterFilter = "all" | "current";
+export type PeriodFilter = "all" | "6m" | "3m";
+export type PatchFilter = "all" | "latest";
 
 export interface CoachNotes {
   signal: string;
@@ -21,6 +23,7 @@ export interface Manifest {
   mode: "full" | "demo";
   maps: Record<string, { path: string; last_date: string }>;
   combinations: string[];
+  filters: { roster: RosterFilter[]; period: PeriodFilter[]; patch: PatchFilter[] };
   teams_path: string;
 }
 
@@ -95,6 +98,19 @@ export interface EvidenceResult {
 export interface ReplayReferences {
   matches: string[];
   exceptions: string[];
+}
+
+export interface ProfilePosition {
+  row: number;
+  phase: string;
+  zone: string;
+  u: number | null;
+  v: number | null;
+}
+
+export interface FilterValues {
+  period: Partial<Record<Exclude<PeriodFilter, "all">, { since: string; until: string }>>;
+  patch: { latest: string | null };
 }
 
 export interface ProfileHeader {
@@ -184,12 +200,15 @@ export interface ProfileCombination {
   profile: Profile;
   evidence: Record<string, EvidenceDocument>;
   replays: Record<string, ReplayReferences>;
+  round_replays: Record<string, string>;
+  positions: ProfilePosition[];
 }
 
 export interface TeamMapDocument {
   team_id: string;
   map_name: string;
   current_roster_date: string | null;
+  filter_values: FilterValues;
   rows: RoundRow[];
   combinations: Record<string, ProfileCombination>;
 }
@@ -244,6 +263,8 @@ export interface Replay {
 
 export interface ProfileFilters {
   roster: RosterFilter;
+  period?: PeriodFilter;
+  patch?: PatchFilter;
 }
 
 export interface SelectedProfile {
@@ -283,8 +304,13 @@ export function replayRoundKey(gameId: string, round: number): string {
   return `${gameId}:${round}`;
 }
 
+export function combinationKey(filters: ProfileFilters): string {
+  return `roster=${filters.roster}&period=${filters.period ?? "all"}&patch=${filters.patch ?? "all"}`;
+}
+
 export function replayRoundKeys(combination: ProfileCombination): Set<string> {
-  const keys = new Set<string>();
+  const keys = new Set(Object.keys(combination.round_replays));
+  if (keys.size) return keys;
   for (const references of Object.values(combination.replays)) {
     for (const path of [...references.matches, ...references.exceptions]) {
       const file = path.split("/").at(-1);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { alphaBounds, killLines, mapCrop, openingCounts, recencyByMap, zonesWithOther } from "./insights";
-import type { RoundRow, Share } from "./types";
+import { alphaBounds, killLines, mapCrop, openingCounts, phaseRows, recencyByMap, zonesWithOther } from "./insights";
+import type { ProfilePosition, RoundRow, Share } from "./types";
 
 const share = (count: number, total: number): Share => ({ count, total, matches: 2, level: "solid", pattern: "pattern" });
 const row = (game_id: string, date: string, opening_zone: string | null, first_kill: string | null, round_type = "full", carrier: string | null = "kairo"): RoundRow => ({
@@ -28,6 +28,30 @@ describe("dashboard insights", () => {
     const rows = [row("one", "2026-01-01", "A Main", null, "full", "kairo"), row("one", "2026-01-01", "A Site", null, "force", "sable"), row("one", "2026-01-01", null, null, "full")];
     expect(openingCounts(rows, { roundType: "force" })).toMatchObject({ total: 1, zones: [{ name: "A Site", count: 1 }] });
     expect(openingCounts(rows, { carrier: "others", otherCarriers: ["kairo"] }).total).toBe(1);
+  });
+
+  it("joins per-round phase positions and verifies hold recency against its share", () => {
+    const rows = [
+      row("one", "2026-01-01", "A Main", "operator_kill"),
+      { ...row("one", "2026-01-01", "A Main", "other"), number: 2 },
+      row("two", "2026-02-01", "A Main", "other"),
+    ];
+    const positions: ProfilePosition[] = [
+      { row: 0, phase: "0-20s", zone: "A Main", u: 0.2, v: 0.3 },
+      { row: 0, phase: "20-40s", zone: "A Main", u: 0.25, v: 0.35 },
+      { row: 1, phase: "0-20s", zone: "A Main", u: 0.3, v: 0.4 },
+      { row: 1, phase: "20-40s", zone: "A Site", u: 0.6, v: 0.7 },
+      { row: 2, phase: "20-40s", zone: "A Main", u: null, v: null },
+    ];
+    const later = phaseRows(rows, positions, "20-40s");
+    expect(later.map(({ zone, holdsOpening, u }) => [zone, holdsOpening, u]))
+      .toEqual([["A Main", true, 0.25], ["A Site", false, 0.6], ["A Main", null, null]]);
+    const holds = recencyByMap(rows, { kind: "holds", share: share(1, 2) }, later);
+    expect(holds?.map(({ gameId, count, total }) => [gameId, count, total]))
+      .toEqual([["one", 1, 2]]);
+    const phase = phaseRows(rows, positions, "20-40s").slice(0, 2);
+    const zones = recencyByMap(rows.slice(0, 2), { kind: "phase", phase: "20-40s", zone: "A Site", share: share(1, 2) }, phase);
+    expect(zones?.map(({ count, total }) => [count, total])).toEqual([[1, 2]]);
   });
 
   it("adds Other zones and keeps unknown deaths out of the map", () => {

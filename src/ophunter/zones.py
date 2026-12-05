@@ -39,6 +39,8 @@ class Presence:
     alive_seconds: float
     outside_site: bool
     """Whether the phase zone is outside the site, toward the attackers."""
+    x: float
+    y: float
 
 
 class MapGeometry:
@@ -108,6 +110,7 @@ def presence(r: Round, player_id: str, geometry: MapGeometry) -> list[Presence]:
         if phase.end <= phase.start:
             continue
         by_zone: dict[str, float] = {}
+        by_zone_position: dict[str, dict[tuple[float, float], float]] = {}
         alive = 0.0
         for start, end, x, y in segments:
             overlap = min(end, phase.end) - max(start, phase.start)
@@ -115,9 +118,12 @@ def presence(r: Round, player_id: str, geometry: MapGeometry) -> list[Presence]:
                 continue
             zone = geometry.zone(x, y)
             by_zone[zone] = by_zone.get(zone, 0.0) + overlap
+            positions = by_zone_position.setdefault(zone, {})
+            positions[(x, y)] = positions.get((x, y), 0.0) + overlap
             alive += overlap
         if alive > 0:
             zone, seconds = max(by_zone.items(), key=lambda item: item[1])
+            (x, y), _ = max(by_zone_position[zone].items(), key=lambda item: item[1])
             result.append(
                 Presence(
                     phase.name,
@@ -125,6 +131,8 @@ def presence(r: Round, player_id: str, geometry: MapGeometry) -> list[Presence]:
                     round(seconds, 2),
                     round(alive, 2),
                     geometry.is_outside_site(zone),
+                    x,
+                    y,
                 )
             )
     return result
