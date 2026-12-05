@@ -15,6 +15,7 @@ ophunter-stl-hackathon-2026-grid-starter/
 *.duckdb
 *.duckdb.wal
 data/
+!web/src/data/
 cache/
 
 # --- Secrets ---
@@ -61,6 +62,7 @@ node_modules/
 .vite/
 .next/
 coverage/
+web/public/data/
 
 # --- OS ---
 .DS_Store

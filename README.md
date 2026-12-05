@@ -24,11 +24,37 @@ OpHunter uses the official esports data from GRID provided for the hackathon ([c
 
 ## Run
 
-Run instructions will be added as the implementation lands.
+### Local pilot
+
+The local web app reads the static JSON created by the CLI. Keep the GRID clone and all derived
+exports outside tracked web assets; the full export lives under ignored `cache/` and is served only
+by Vite's development server.
+
+From the project root, set `STL_DATA_DIR` to the local GRID clone and run:
+
+```bash
+export STL_DATA_DIR=../ophunter-stl-hackathon-2026-grid-starter
+export OPHUNTER_CACHE_DIR=cache
+uv sync
+uv run ophunter maps fetch --map lotus   # only after approving the minimap download
+uv run ophunter build --map lotus
+uv run ophunter export --full --map lotus --team Wadadaa --team Cloud9
+pnpm --dir web install
+OPHUNTER_EXPORT_DIR=../cache/export/full pnpm --dir web dev --host 127.0.0.1
+```
+
+Open the local URL printed by Vite (normally `http://127.0.0.1:5173/`). `--team` can be repeated;
+without it, `export --full` exports every team with defensive rounds on the selected map. The web
+build contains the interface only and does not embed the full export; `file://` and `pnpm preview`
+do not serve local full exports.
+
+`ophunter export --demo` currently fails closed and writes nothing until TASK-003's approved public
+allowlist for teams, maps and replay rounds is configured. Never copy a full export into
+`web/public/data/`, `web/dist/` or a hosted deployment.
 
 ## Development
 
-Requirements: [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 for you) and a local clone of the GRID data next to this folder.
+Requirements: [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 for you), Node.js 20+ with pnpm, and a local clone of the GRID data next to this folder.
 
 ```bash
 uv sync                                    # create .venv with Python 3.14 and the dev tools
@@ -61,6 +87,7 @@ uv run ophunter audit --map lotus          # draw sampled Operator openings for 
 uv run ophunter profile --team NAME_OR_ID --map lotus [--json]  # Operator profile on defense
 uv run ophunter rounds --team NAME_OR_ID --map lotus [--pattern ID] [--json]  # rounds behind a figure
 uv run ophunter replay --map lotus --series SERIES_ID --round N [--json]  # 2D replay of one round
+uv run ophunter export --full --map lotus [--team NAME_OR_ID]  # static local web data in cache/
 ```
 
 `profile` prints the reliability header (matches, dates, patches, roster, main carrier, sample level), where the Operator opens and whether it holds by round phase, what happens with the first kill and where the carrier dies, and the economy (presence by round type, continuity into the next round). Every figure is `count/total`; figures with a low sample are marked with `*`, and deductions are labelled as such. `--team` accepts a team ID or a current or former name. Filters: `--since` and `--until` (`YYYY-MM-DD`, inclusive), `--patch` (`12.08`, or `12` for every 12.x) and `--roster current` (rounds where at least 4 of the five players of the team's latest map played; `all` by default). Figures, sample levels and warnings are computed on the filtered rounds, and the header lists the filters applied.

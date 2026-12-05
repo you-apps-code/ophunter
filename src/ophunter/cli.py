@@ -14,12 +14,11 @@ from pathlib import Path
 from ophunter import minimap_api
 from ophunter.config import Settings, load_settings
 from ophunter.economy import operator_carriers, operator_origin, round_type
+from ophunter.export import DemoExportNotConfigured, export_demo, export_full
 from ophunter.grid_feed import (
     feed_path,
     iter_positions,
     read_games,
-    read_latest_roster,
-    read_team_names,
 )
 from ophunter.maps import (
     MIN_ON_MAP_SHARE,
@@ -31,21 +30,16 @@ from ophunter.maps import (
 )
 from ophunter.png import read_alpha
 from ophunter.profile import (
-    CurrentRoster,
-    Filters,
     Profile,
     RoundRow,
     TeamLookupError,
-    build_profile,
     evidence_rows,
     evidence_to_dict,
     find_evidence,
     profile_lines,
     profile_to_dict,
-    resolve_team,
-    roster_from_rounds,
-    team_names,
 )
+from ophunter.queries import NoCachedRounds, NoDefenseRounds, load_profile
 from ophunter.replay import build_replay, replay_lines, replay_svg, replay_to_dict
 from ophunter.rounds import Round, round_to_dict
 from ophunter.store import build_map, iter_cached_rounds, load_rounds, series_cache_path
@@ -243,44 +237,30 @@ def audit(settings: Settings, map_name: str, count: int, seed: int) -> int:
     return 0
 
 
-def _current_roster(settings: Settings, rounds: list[Round], team_id: str) -> CurrentRoster | None:
-    """The team's latest map in the whole corpus; the latest cached round if meta is missing."""
-    latest = read_latest_roster(settings.data_dir, team_id)
-    if latest is None:
-        return roster_from_rounds(rounds, team_id)
-    return CurrentRoster(
-        tuple(latest.players),
-        tuple(latest.players.values()),
-        latest.started_at[:10],
-    )
-
-
 def _load_profile(settings: Settings, args: argparse.Namespace) -> Profile | None:
-    """The profile asked for by ``--team``, ``--map`` and the filters; prints why if none."""
-    map_name = args.map
-    loaded = list(iter_cached_rounds(settings.cache_dir, map_name))
-    if not loaded:
-        print(f"No cached rounds for {map_name}: run 'ophunter build --map {map_name}' first")
-        return None
-    names = team_names(loaded)
-    known = read_team_names(settings.data_dir)
-    for team_id in names:
-        names[team_id] |= known.get(team_id, set())
+    """The profile asked for by ``--team``, ``--map`` and the filters; print errors for CLI."""
     try:
-        team_id = resolve_team(args.team, names)
+        return load_profile(
+            settings,
+            args.map,
+            args.team,
+            since=args.since,
+            until=args.until,
+            patch=args.patch,
+            roster=args.roster,
+        )
+    except NoCachedRounds:
+        print(f"No cached rounds for {args.map}: run 'ophunter build --map {args.map}' first")
+        return None
     except TeamLookupError as error:
-        print(f"{error} on {map_name}.")
+        print(f"{error} on {args.map}.")
         for candidate_id, candidate in error.candidates:
             print(f"  {candidate_id:>6}  {candidate}")
         return None
-    current = _current_roster(settings, loaded, team_id) if args.roster == "current" else None
-    filters = Filters(args.since, args.until, args.patch, current)
-    geometry = MapGeometry(load_calibration(_calibration_path(settings, map_name)))
-    result = build_profile(loaded, team_id, geometry, filters)
-    if result is None:
-        extra = " that pass the filters" if filters.active else ""
-        print(f"Team {team_id} has no defense rounds on {map_name}{extra}.")
-    return result
+    except NoDefenseRounds as error:
+        extra = " that pass the filters" if error.filtered else ""
+        print(f"Team {error.team_id} has no defense rounds on {error.map_name}{extra}.")
+        return None
 
 
 def profile(settings: Settings, args: argparse.Namespace) -> int:
@@ -386,6 +366,24 @@ def replay(
     return 0
 
 
+def export(settings: Settings, args: argparse.Namespace) -> int:
+    """Export local JSON, or refuse a public export until its allowlist is approved."""
+    if args.demo:
+        try:
+            export_demo()
+        except DemoExportNotConfigured as error:
+            print(f"Export failed: {error}")
+            return 2
+        return 0
+    try:
+        output = export_full(settings, args.map or (), args.team or (), args.out)
+    except (NoCachedRounds, TeamLookupError, ValueError) as error:
+        print(f"Export failed: {error}")
+        return 2
+    print(f"Full export written to {output}")
+    return 0
+
+
 def _iso_date(value: str) -> str:
     try:
         return date.fromisoformat(value).isoformat()
@@ -448,6 +446,15 @@ def build_parser() -> argparse.ArgumentParser:
     profile_cmd.add_argument("--map", required=True)
     profile_cmd.add_argument("--json", action="store_true", help="machine-readable output")
     _add_filters(profile_cmd)
+    export_cmd = commands.add_parser("export", help="write static JSON exports for the web app")
+    export_mode = export_cmd.add_mutually_exclusive_group(required=True)
+    export_mode.add_argument("--full", action="store_true", help="local full export into cache")
+    export_mode.add_argument("--demo", action="store_true", help="public, allowlisted export")
+    export_cmd.add_argument("--map", action="append", help="map to export; repeat to select more")
+    export_cmd.add_argument(
+        "--team", action="append", help="team name or ID; repeat to select more"
+    )
+    export_cmd.add_argument("--out", type=Path, help="output directory below OPHUNTER_CACHE_DIR")
     return parser
 
 
@@ -470,6 +477,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return replay(settings, args.map, args.series, args.round, args.game, args.json)
     if args.command == "profile":
         return profile(settings, args)
+    if args.command == "export":
+        return export(settings, args)
     return 2
 
 

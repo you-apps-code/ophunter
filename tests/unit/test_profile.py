@@ -7,6 +7,7 @@ from fakes import write_games_csv
 from feeds import GAME, FeedBuilder
 
 from ophunter.cli import main
+from ophunter.config import Settings
 from ophunter.grid_feed import feed_path
 from ophunter.maps import Callout, MapCalibration, save_calibration
 from ophunter.profile import (
@@ -24,7 +25,9 @@ from ophunter.profile import (
     roster_from_rounds,
     sample_level,
 )
+from ophunter.queries import NoCachedRounds, NoDefenseRounds, load_profile
 from ophunter.rounds import Kill, PlayerRound, Round, TeamRound, Track
+from ophunter.store import save_rounds
 from ophunter.zones import MapGeometry
 
 # Invented straight map: attackers spawn at x=0, A Main at x=4000, A Site at x=6000.
@@ -308,6 +311,24 @@ def test_current_roster_keeps_rounds_with_four_of_five() -> None:
 
 def test_filters_that_leave_nothing_return_none() -> None:
     assert build_profile([make_round(1)], "t-def", GEOMETRY, Filters(patch="12")) is None
+
+
+def test_query_errors_are_typed_and_do_not_print(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = Settings(tmp_path / "data", tmp_path / "cache")
+    with pytest.raises(NoCachedRounds):
+        load_profile(settings, "testmap", "t-def")
+    assert capsys.readouterr().out == ""
+
+    save_calibration(CALIBRATION, settings.minimaps_dir / "testmap.json")
+    save_rounds(settings.cache_dir / "rounds" / "testmap" / "1000001.json", [make_round(1)])
+    with pytest.raises(TeamLookupError):
+        load_profile(settings, "testmap", "unknown")
+    with pytest.raises(NoDefenseRounds) as no_rounds:
+        load_profile(settings, "testmap", "t-def", patch="12")
+    assert no_rounds.value.filtered
+    assert capsys.readouterr().out == ""
 
 
 def test_roster_from_rounds_uses_the_latest_round() -> None:
