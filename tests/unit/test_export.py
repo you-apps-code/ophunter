@@ -115,6 +115,9 @@ def test_full_export_normalizes_rows_and_writes_every_defense_replay(tmp_path: P
     payload = json.loads(profile_file.read_text(encoding="utf-8"))
     # No corpus meta in the invented data: the roster falls back to the latest cached round.
     assert team["current_roster_date"] == payload["current_roster_date"] == "2026-01-02"
+    header = payload["combinations"]["roster=all&period=all&patch=all"]["profile"]["header"]
+    assert team["operator_rounds"] == header["operator_rounds"]["count"]
+    assert team["last_date"] == header["last_date"] == "2026-01-02"
     assert len(payload["rows"]) == 2
     assert payload["rows"][0]["number"] == 1
     combination = payload["combinations"]["roster=all&period=all&patch=all"]

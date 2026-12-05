@@ -35,6 +35,10 @@ export interface TeamSummary {
   defense_rounds: number;
   matches: number;
   sample_level: SampleLevel;
+  /** Defense rounds with an Operator on this map; the sample level counts these rounds. Absent in older exports. */
+  operator_rounds?: number;
+  /** Date of the team's latest defensive round on this map. Absent in older exports. */
+  last_date?: string;
   /** Date of the team's latest map in the corpus, which defines "roster=current". */
   current_roster_date: string | null;
 }

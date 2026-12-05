@@ -78,37 +78,84 @@ function renderDashboard(source = fixtureSource()) {
 }
 
 describe("Proposal 3 coach dashboard", () => {
-  it("shows coverage and opens the coach briefing for a selected opponent", async () => {
+  it("finds an opponent, shows its maps and opens the coach briefing", async () => {
     renderDashboard();
-    expect(await screen.findByRole("heading", { name: "Map coverage" })).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "Landing opponent" }), { target: { value: "t-def" } });
-    fireEvent.click(screen.getByRole("button", { name: "Open briefing" }));
+    const search = await screen.findByRole("combobox", { name: "Opponent" });
+    expect(screen.getByRole("heading", { name: "Who are you facing?" })).toBeTruthy();
+    fireEvent.change(search, { target: { value: "invented" } });
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Opponents" })).getByRole("option", { name: /Invented Defenders/ }));
+    expect(screen.getByRole("heading", { name: "Invented Defenders" })).toBeTruthy();
+    expect(window.localStorage.getItem("ophunter-last-opponent")).toBe("t-def");
+    const card = screen.getByRole("link", { name: /^Testmap: 2 of 2 defense rounds with an Operator, low sample/ });
+    expect(card.textContent).toContain("Few Op rounds · open anyway");
+    fireEvent.click(card);
     expect(await screen.findByText("THEIR OPERATOR")).toBeTruthy();
     expect(screen.getByText("COACH READOUT")).toBeTruthy();
     expect(screen.getAllByText(/(Low|Medium|Solid) sample/).length).toBeGreaterThan(0);
   });
 
-  it("keeps opponent and map options alphabetically ordered without temporary skins", async () => {
+  it("lists opponents alphabetically, filters by name and supports the keyboard, without temporary skins", async () => {
     const [base] = teams as TeamSummary[];
-    const unordered: TeamSummary[] = [
+    const catalogue: TeamSummary[] = [
       { ...base, team_id: "t-1", team_name: "Zeta Invented" },
       { ...base, team_id: "t-2", team_name: "alpha Invented" },
-      { ...base, team_id: "t-3", team_name: "Made Up Squad", map_name: "othermap" },
-      { ...base, team_id: "t-4", team_name: "Mock Five" },
-      { ...base, team_id: "t-5", team_name: "Fictional Club", map_name: "Anothermap" },
+      { ...base, team_id: "t-2", team_name: "alpha Invented", map_name: "othermap", sample_level: "solid", operator_rounds: 30, defense_rounds: 90 },
+      { ...base, team_id: "t-3", team_name: "Équipe Fictive" },
     ];
-    window.history.replaceState(null, "", "/?map=testmap");
-    renderDashboard({ ...fixtureSource(), async getTeams() { return unordered; } });
-    await screen.findByRole("heading", { name: "Map coverage" });
-    const options = (name: string) => within(screen.getByRole("combobox", { name })).getAllByRole("option").map((option) => option.textContent);
-    expect(options("Landing opponent")).toEqual(["Choose a team", "alpha Invented", "Mock Five", "Zeta Invented"]);
-    expect(options("Landing map")).toEqual(["Anothermap", "othermap", "testmap"]);
+    renderDashboard({ ...fixtureSource(), async getTeams() { return catalogue; } });
+    const search = await screen.findByRole("combobox", { name: "Opponent" });
+    fireEvent.click(screen.getByRole("button", { name: "Open the opponent list" }));
+    const names = () => within(screen.getByRole("listbox", { name: "Opponents" })).getAllByRole("option").map((option) => option.querySelector("strong")?.textContent);
+    expect(names()).toEqual(["alpha Invented", "Équipe Fictive", "Zeta Invented"]);
+    expect(screen.getByText("All opponents · 3")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "equipe" } });
+    expect(names()).toEqual(["Équipe Fictive"]);
+    fireEvent.change(search, { target: { value: "nobody" } });
+    expect(screen.getByText(/No opponent matches “nobody”/)).toBeTruthy();
+    fireEvent.change(search, { target: { value: "invented" } });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Zeta Invented" })).toBeTruthy();
+    fireEvent.change(search, { target: { value: "alpha" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    const cards = within(screen.getByRole("list")).getAllByRole("link").map((card) => card.getAttribute("aria-label")?.split(":")[0]);
+    expect(cards).toEqual(["Othermap", "Testmap"]);
     expect(screen.queryByRole("combobox", { name: /visual mode|skin/i })).toBeNull();
   });
 
-  it("shows only implemented sections and keeps the pilot on its hidden backup route", async () => {
+  it("remembers the last opponent and flags old data", async () => {
+    window.localStorage.setItem("ophunter-last-opponent", "t-def");
     renderDashboard();
-    await screen.findByRole("heading", { name: "Map coverage" });
+    expect(await screen.findByRole("heading", { name: "Invented Defenders" })).toBeTruthy();
+    expect(screen.getByText("Last opponent you opened. Type or open the list to change it.")).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "Opponent" }) as HTMLInputElement).value).toBe("Invented Defenders");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-03-01T12:00:00Z"));
+    cleanup();
+    renderDashboard();
+    expect(await screen.findByText("Last match 14 mo ago: this may not be the current team")).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it("locks the sections on the landing page and keeps the pilot on its hidden backup route", async () => {
+    renderDashboard();
+    await screen.findByRole("combobox", { name: "Opponent" });
+    expect(screen.queryByRole("link", { name: "IGL sheet" })).toBeNull();
+    expect(screen.getByText("Pick an opponent and a map to open the sections")).toBeTruthy();
+
+    cleanup();
+    window.history.replaceState(null, "", "/?team=t-def&map=testmap");
+    renderDashboard();
+    await screen.findByRole("heading", { name: "Invented Defenders" });
+    expect(screen.getByRole("link", { name: "IGL sheet" })).toBeTruthy();
+    expect(screen.queryByText(/All rounds · All time/)).toBeNull();
+    expect(screen.queryByText("Pick an opponent and a map to open the sections")).toBeNull();
+
+    cleanup();
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard();
+    await screen.findByText("THEIR OPERATOR");
     expect(screen.getByRole("link", { name: "IGL sheet" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Defensive setup|Replay overlay|Validation/i })).toBeNull();
 

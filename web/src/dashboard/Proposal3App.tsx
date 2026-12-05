@@ -1,10 +1,12 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
-import { Link, NavLink, Outlet, Route, Routes, useNavigate, useSearchParams } from "react-router";
+import type { KeyboardEvent, ReactNode } from "react";
+import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router";
 import { dataSource } from "../data/source";
 import { combinationRows, mapCrop, openingCounts, phaseRows, recencyByMap, zonesWithOther } from "../data/insights";
 import type { RecencyMetric } from "../data/insights";
 import { loadNotes, saveNotes } from "../data/notes";
+import { filterOpponents, monthsSince, opponentOptions, STALE_MONTHS } from "../data/opponents";
+import type { OpponentOption } from "../data/opponents";
 import type { CoachNotes, DataSource, MapDocument, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
 import { replayRoundKey, replayRoundKeys } from "../data/types";
 import { DashboardReplayPlayer } from "./components/DashboardReplayPlayer";
@@ -51,9 +53,6 @@ function useDashboard(): DashboardContextValue {
   return value;
 }
 
-function sortedTeams(teams: TeamSummary[], mapName: string): TeamSummary[] {
-  return teams.filter((team) => team.map_name === mapName).sort((a, b) => alphabetical.compare(a.team_name, b.team_name));
-}
 
 export function Proposal3App({ source = dataSource }: { source?: DataSource }) {
   return <Routes>
@@ -74,6 +73,8 @@ export function Proposal3App({ source = dataSource }: { source?: DataSource }) {
 function DashboardLayout({ source }: { source: DataSource }) {
   const [query, setQuery] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const onLanding = location.pathname === "/";
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [catalog, setCatalog] = useState<"loading" | "ready" | "error">("loading");
   const [profileState, setProfileState] = useState<ProfileState>({ kind: "idle" });
@@ -98,7 +99,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
   }, [retry, source]);
 
   useEffect(() => {
-    if (catalog !== "ready" || !teamId) { setProfileState({ kind: "idle" }); return; }
+    if (catalog !== "ready" || !teamId || onLanding) { setProfileState({ kind: "idle" }); return; }
     if (!team) { setProfileState({ kind: "empty", message: "No profile for this opponent and map." }); return; }
     let active = true;
     setProfileState({ kind: "loading" });
@@ -110,7 +111,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
       setProfileState({ kind: error instanceof Error && error.name === "MissingDataError" ? "empty" : "error", message });
     });
     return () => { active = false; };
-  }, [activeMap, catalog, profileFilters, retry, source, team, teamId]);
+  }, [activeMap, catalog, onLanding, profileFilters, retry, source, team, teamId]);
 
   const updateQueries = useCallback((values: Record<string, string>) => {
     const next = new URLSearchParams(query);
@@ -141,15 +142,18 @@ function DashboardLayout({ source }: { source: DataSource }) {
   const value: DashboardContextValue = { source, teams, maps, teamId, mapName: activeMap, roster, period, patch, profileFilters, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
   const periodLabel = period === "all" ? "All time" : `Last ${period === "6m" ? "6" : "3"} months`;
   const patchLabel = patch === "latest" && profileState.kind === "ready" ? `Patch ${profileState.selected.document.filter_values.patch.latest ?? "n/a"}` : patch === "latest" ? "Latest patch" : "All patches";
-  const onBriefing = window.location.pathname === "/briefing";
+  const onBriefing = location.pathname === "/briefing";
+  const sectionsLocked = onLanding && !(teamId && mapName);
   return <DashboardContext.Provider value={value}>
     <div className="oh-app">
       <header className="oh-header">
         <Link className="oh-brand" to={href("/")} aria-label="OpHunter home"><SightMark /><span>OPHUNTER</span></Link>
         <nav className="oh-nav" aria-label="Scouting sections">
-          {dashboardSections.filter((section) => section.ready).map((section) => <NavLink key={section.path} to={href(section.path)} className={({ isActive }) => isActive ? "oh-nav-link is-active" : "oh-nav-link"}>{section.label}</NavLink>)}
+          {dashboardSections.filter((section) => section.ready).map((section) => sectionsLocked
+            ? <span key={section.path} className="oh-nav-link is-locked" aria-disabled="true">{section.label}</span>
+            : <NavLink key={section.path} to={href(section.path)} className={({ isActive }) => isActive ? "oh-nav-link is-active" : "oh-nav-link"}>{section.label}</NavLink>)}
         </nav>
-        {onBriefing ? <Link className="oh-versus" to={href("/")}><strong>VS</strong> {team?.team_name ?? "CHOOSE OPPONENT"} · {activeMap || "MAP"}<span aria-hidden="true">⌄</span></Link>
+        {onLanding ? sectionsLocked && <p className="oh-header-hint">Pick an opponent and a map to open the sections</p> : onBriefing ? <Link className="oh-versus" to={href("/")}><strong>VS</strong> {team?.team_name ?? "CHOOSE OPPONENT"} · {activeMap || "MAP"}<span aria-hidden="true">⌄</span></Link>
           : <div className="oh-context-chip">{team?.team_name ?? "No opponent"} · {activeMap || "No map"} · {roster === "current" ? "Current roster" : "All rounds"} · {periodLabel} · {patchLabel}</div>}
       </header>
       <main className="oh-main" id="main-content">
@@ -171,22 +175,109 @@ function StateMessage({ title, message, error = false, onRetry }: { title: strin
   return <section className="oh-state" role={error ? "alert" : undefined}><p className="oh-kicker">SCOUTING DATA</p><h1>{title}</h1><p>{message}</p>{onRetry && <button className="oh-button" type="button" onClick={onRetry}>Retry</button>}</section>;
 }
 
+const LAST_OPPONENT_KEY = "ophunter-last-opponent";
+const shortDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+function formatDate(date: string): string {
+  return shortDate.format(new Date(`${date.slice(0, 10)}T00:00:00Z`));
+}
+
+function mapLabel(mapName: string): string {
+  return mapName.charAt(0).toUpperCase() + mapName.slice(1);
+}
+
+function readLastOpponent(): string {
+  try { return window.localStorage.getItem(LAST_OPPONENT_KEY) ?? ""; } catch { return ""; }
+}
+
+function rememberOpponent(teamId: string) {
+  try { window.localStorage.setItem(LAST_OPPONENT_KEY, teamId); } catch { /* storage unavailable: nothing to remember */ }
+}
+
+function ageLabel(date: string): string {
+  const months = monthsSince(date, new Date());
+  return months < 1 ? "this month" : `${months} mo ago`;
+}
+
+function AgeChip({ date }: { date: string }) {
+  const stale = monthsSince(date, new Date()) >= STALE_MONTHS;
+  return <span className={stale ? "oh-age is-stale" : "oh-age"}>{ageLabel(date)}</span>;
+}
+
 function LandingPage() {
-  const { teams, maps, mapName, teamId, updateQuery, chooseMap, href } = useDashboard();
-  const navigate = useNavigate();
-  const visibleTeams = sortedTeams(teams, mapName);
-  const selected = visibleTeams.find((item) => item.team_id === teamId);
+  const { teams, teamId, updateQuery, href } = useDashboard();
+  const options = useMemo(() => opponentOptions(teams), [teams]);
+  const [remembered] = useState(readLastOpponent);
+  const selectedId = teamId || (options.some((option) => option.teamId === remembered) ? remembered : "");
+  const selected = options.find((option) => option.teamId === selectedId);
+  const fromMemory = !teamId && Boolean(selected);
+  const stale = selected?.lastDate ? monthsSince(selected.lastDate, new Date()) >= STALE_MONTHS : false;
+  const choose = (option: OpponentOption) => { rememberOpponent(option.teamId); updateQuery("team", option.teamId); };
   return <div className="oh-landing">
-    <section className="oh-landing-hero"><p className="oh-kicker">PRE-MATCH INTELLIGENCE · DEFENSE</p><h1>Read the Operator.<br /><span>Call the round.</span></h1><p>Opponent tendencies, backed by rounds you can inspect. Built for the next timeout, not the live server.</p>
-      <div className="oh-selection">
-        <label>Opponent<select aria-label="Landing opponent" value={teamId} onChange={(event) => updateQuery("team", event.target.value)}><option value="">Choose a team</option>{visibleTeams.map((item) => <option key={item.team_id} value={item.team_id}>{item.team_name}</option>)}</select></label>
-        <label>Map<select aria-label="Landing map" value={mapName} onChange={(event) => chooseMap(event.target.value)}>{maps.map((map) => <option key={map} value={map}>{map}</option>)}</select></label>
-        <button className="oh-button oh-button-primary" disabled={!selected} onClick={() => navigate(href("/briefing"))} type="button">Open briefing <span aria-hidden="true">→</span></button>
+    <section className="oh-landing-hero">
+      <p className="oh-kicker">PRE-MATCH INTELLIGENCE · DEFENSE</p>
+      <h1>Who are you facing?</h1>
+      <OpponentCombobox options={options} selected={selected} onChoose={choose} />
+      {fromMemory && <p className="oh-landing-note">Last opponent you opened. Type or open the list to change it.</p>}
+    </section>
+    {selected && <section className="oh-map-picker" aria-labelledby="map-picker-title">
+      <div className="oh-map-picker-head">
+        <div><p className="oh-kicker">CHOOSE A MAP</p><h2 id="map-picker-title">{selected.teamName}</h2>
+          {stale && selected.lastDate && <p className="oh-stale-note">Last match {ageLabel(selected.lastDate)}: this may not be the current team</p>}</div>
+        <p>Sorted by rounds with an Operator. The sample level counts those rounds, not every defense round: a map can have many rounds and still a low sample.</p>
       </div>
-    </section>
-    <section className="oh-coverage"><div className="oh-section-head"><div><p className="oh-kicker">AVAILABLE INTELLIGENCE</p><h2>Map coverage</h2></div><span>{visibleTeams.length} profiles · {mapName}</span></div>
-      {visibleTeams.length ? <div className="oh-table-scroll"><table className="oh-table"><thead><tr><th>Opponent</th><th>Matches</th><th>Defense rounds</th><th>Sample reliability</th></tr></thead><tbody>{visibleTeams.map((item) => <tr key={item.team_id} className={item.team_id === teamId ? "is-selected" : ""}><th scope="row"><button className="oh-link-button" type="button" onClick={() => updateQuery("team", item.team_id)}>{item.team_name}</button></th><td>{item.matches}</td><td>{item.defense_rounds}</td><td><SampleBadge level={item.sample_level} /></td></tr>)}</tbody></table></div> : <p className="oh-empty-copy">No team profiles are available for this map yet.</p>}
-    </section>
+      <ul className="oh-map-cards">{selected.maps.map((item) => {
+        const low = item.sample_level === "low";
+        const opRounds = item.operator_rounds;
+        const label = `${mapLabel(item.map_name)}: ${opRounds !== undefined ? `${opRounds} of ${item.defense_rounds} defense rounds with an Operator` : `${item.defense_rounds} defense rounds`}, ${item.sample_level} sample. Open briefing`;
+        return <li key={item.map_name}><Link className={low ? "oh-map-card is-low" : "oh-map-card"} aria-label={label} onClick={() => rememberOpponent(selected.teamId)} to={href("/briefing", { team: selected.teamId, map: item.map_name, pattern: undefined, round: undefined })}>
+          <span className="oh-map-card-top"><span className="oh-map-card-name">{mapLabel(item.map_name)}</span><SampleBadge level={item.sample_level} /></span>
+          {opRounds !== undefined
+            ? <span className="oh-map-card-op"><span><span>Rounds with an Op</span><strong>{opRounds}<small>/{item.defense_rounds}</small></strong></span><span className="oh-share-bar is-op" aria-hidden="true"><span style={{ width: `${item.defense_rounds ? Math.min(100, opRounds / item.defense_rounds * 100) : 0}%` }} /></span></span>
+            : <span className="oh-map-card-op"><span><span>Defense rounds</span><strong>{item.defense_rounds}</strong></span></span>}
+          <span className="oh-map-card-meta">{item.matches} {item.matches === 1 ? "match" : "matches"}{item.last_date ? ` · last ${formatDate(item.last_date)}` : ""}</span>
+          <span className="oh-map-card-cta">{low ? "Few Op rounds · open anyway" : "Open briefing"}<span aria-hidden="true">→</span></span>
+        </Link></li>;
+      })}</ul>
+    </section>}
+  </div>;
+}
+
+function OpponentCombobox({ options, selected, onChoose }: { options: OpponentOption[]; selected?: OpponentOption; onChoose(option: OpponentOption): void }) {
+  const [query, setQuery] = useState(selected?.teamName ?? "");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  useEffect(() => { setQuery(selected?.teamName ?? ""); }, [selected?.teamId, selected?.teamName]);
+  const browsing = !query.trim() || query === selected?.teamName;
+  const results = browsing ? options : filterOpponents(options, query);
+  const activeIndex = Math.min(active, Math.max(results.length - 1, 0));
+  const pick = (option: OpponentOption) => { onChoose(option); setQuery(option.teamName); setOpen(false); };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") { event.preventDefault(); if (open) setActive(Math.min(activeIndex + 1, results.length - 1)); else { setOpen(true); setActive(0); } }
+    else if (event.key === "ArrowUp") { event.preventDefault(); setActive(Math.max(activeIndex - 1, 0)); }
+    else if (event.key === "Enter" && open && results[activeIndex]) { event.preventDefault(); pick(results[activeIndex]); }
+    else if (event.key === "Escape") setOpen(false);
+  };
+  return <div className="oh-combobox" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
+    <label className="sr-only" htmlFor="opponent-search">Opponent</label>
+    <svg className="oh-combobox-icon" aria-hidden="true" viewBox="0 0 22 22"><circle cx="9.5" cy="9.5" r="6.5" /><path d="M14.5 14.5l5 5" /></svg>
+    <input id="opponent-search" role="combobox" aria-expanded={open} aria-controls="opponent-options" aria-autocomplete="list"
+      aria-activedescendant={open && results[activeIndex] ? `opponent-option-${activeIndex}` : undefined} autoComplete="off" spellCheck={false}
+      placeholder="Type a team name or open the list" value={query}
+      onChange={(event) => { setQuery(event.target.value); setOpen(true); setActive(0); }} onFocus={() => setOpen(true)} onKeyDown={onKeyDown} />
+    <button className="oh-combobox-toggle" type="button" tabIndex={-1} aria-label={open ? "Close the opponent list" : "Open the opponent list"} onClick={() => setOpen((value) => !value)}>
+      <svg className={open ? "is-open" : undefined} aria-hidden="true" viewBox="0 0 16 16"><path d="M3.5 6l4.5 4.5L12.5 6" /></svg>
+    </button>
+    {open && <div className="oh-combobox-popup">
+      <p className="oh-combobox-head">{browsing ? `All opponents · ${options.length}` : `${results.length} matching “${query.trim()}”`}</p>
+      {results.length ? <ul id="opponent-options" role="listbox" aria-label="Opponents">{results.map((option, index) =>
+        <li id={`opponent-option-${index}`} key={option.teamId} role="option" aria-selected={option.teamId === selected?.teamId}
+          className={index === activeIndex ? "is-active" : undefined} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => pick(option)}>
+          <span className="oh-combobox-name"><strong>{option.teamName}</strong><small>{option.maps.length} {option.maps.length === 1 ? "map" : "maps"} with data · best: {option.maps.slice(0, 3).map((item) => mapLabel(item.map_name)).join(", ")}</small></span>
+          {option.lastDate && <span className="oh-combobox-date">Last match {formatDate(option.lastDate)} <AgeChip date={option.lastDate} /></span>}
+        </li>)}</ul>
+        : <p className="oh-combobox-empty">No opponent matches “{query.trim()}”. Check the spelling or clear the field to see the full list.</p>}
+    </div>}
   </div>;
 }
 

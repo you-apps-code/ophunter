@@ -327,6 +327,8 @@ def _profile_file(
         "defense_rounds": representative.header.defense_rounds,
         "matches": representative.header.matches,
         "sample_level": representative.header.level.value,
+        "operator_rounds": representative.header.operator_rounds.count,
+        "last_date": representative.header.last_date,
         "current_roster_date": current_roster_date,
     }
     return team_summary
