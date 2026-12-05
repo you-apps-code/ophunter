@@ -211,7 +211,6 @@ function LandingPage() {
   const selectedId = teamId || (options.some((option) => option.teamId === remembered) ? remembered : "");
   const selected = options.find((option) => option.teamId === selectedId);
   const fromMemory = !teamId && Boolean(selected);
-  const stale = selected?.lastDate ? monthsSince(selected.lastDate, new Date()) >= STALE_MONTHS : false;
   const choose = (option: OpponentOption) => { rememberOpponent(option.teamId); updateQuery("team", option.teamId); };
   return <div className="oh-landing">
     <section className="oh-landing-hero">
@@ -222,8 +221,7 @@ function LandingPage() {
     </section>
     {selected && <section className="oh-map-picker" aria-labelledby="map-picker-title">
       <div className="oh-map-picker-head">
-        <div><p className="oh-kicker">CHOOSE A MAP</p><h2 id="map-picker-title">{selected.teamName}</h2>
-          {stale && selected.lastDate && <p className="oh-stale-note">Last match {ageLabel(selected.lastDate)}: this may not be the current team</p>}</div>
+        <div><p className="oh-kicker">CHOOSE A MAP</p><h2 id="map-picker-title">{selected.teamName}</h2></div>
         <p>Sorted by rounds with an Operator. The sample level counts those rounds, not every defense round: a map can have many rounds and still a low sample.</p>
       </div>
       <ul className="oh-map-cards">{selected.maps.map((item) => {

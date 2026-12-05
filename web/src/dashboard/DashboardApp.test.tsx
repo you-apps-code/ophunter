@@ -124,7 +124,7 @@ describe("Proposal 3 coach dashboard", () => {
     expect(screen.queryByRole("combobox", { name: /visual mode|skin/i })).toBeNull();
   });
 
-  it("remembers the last opponent and flags old data", async () => {
+  it("remembers the last opponent and dates the list without a separate staleness warning", async () => {
     window.localStorage.setItem("ophunter-last-opponent", "t-def");
     renderDashboard();
     expect(await screen.findByRole("heading", { name: "Invented Defenders" })).toBeTruthy();
@@ -134,7 +134,10 @@ describe("Proposal 3 coach dashboard", () => {
     vi.setSystemTime(new Date("2027-03-01T12:00:00Z"));
     cleanup();
     renderDashboard();
-    expect(await screen.findByText("Last match 14 mo ago: this may not be the current team")).toBeTruthy();
+    await screen.findByRole("heading", { name: "Invented Defenders" });
+    expect(screen.queryByText(/may not be the current team/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the opponent list" }));
+    expect(screen.getByText("14 mo ago").className).toContain("is-stale");
     vi.useRealTimers();
   });
 
