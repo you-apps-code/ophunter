@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { alphaBounds, killLines, mapCrop, openingCounts, phaseRows, recencyByMap, zonesWithOther } from "./insights";
+import { alphaBounds, killLines, mapCrop, openingCounts, phaseRows, recencyByMap, recentHalf, sumRecency, zoneSpread, zonesWithOther } from "./insights";
+import type { PhaseRound } from "./insights";
 import type { ProfilePosition, RoundRow, Share } from "./types";
 
 const share = (count: number, total: number): Share => ({ count, total, matches: 2, level: "solid", pattern: "pattern" });
@@ -81,5 +82,41 @@ describe("dashboard insights", () => {
     expect(crop.width).toBeCloseTo(0.848);
     expect(crop.height).toBeCloseTo(0.742);
     expect(alphaBounds(new Uint8ClampedArray(4), 1, 1)).toBeNull();
+  });
+});
+describe("briefing spread and recency", () => {
+  const row = (game: string, number: number) => ({ game_id: game, number } as RoundRow);
+  const at = (game: string, number: number, zone: string): PhaseRound => ({ index: number, row: row(game, number), phase: "0-20s", zone, u: null, v: null, holdsOpening: null });
+
+  it("counts the zones that a phase spreads over, only when the rounds add up", () => {
+    const rows = [row("g1", 1), row("g1", 2), row("g2", 1)];
+    const phase = [at("g1", 1, "A Main"), at("g1", 2, "A Main"), at("g2", 1, "B Site"), at("g9", 1, "C Long")];
+    expect(zoneSpread(rows, phase, 3)).toEqual({ zones: 2, total: 3 });
+    expect(zoneSpread(rows, phase, 4)).toBeNull();
+    expect(zoneSpread(rows, phase, 0)).toBeNull();
+  });
+
+  it("splits a pattern between the newest half of the matches and the rest", () => {
+    const maps = [
+      { gameId: "g4", date: "2026-04-01", count: 4, total: 7 },
+      { gameId: "g3", date: "2026-03-01", count: 0, total: 1 },
+      { gameId: "g2", date: "2026-02-01", count: 2, total: 3 },
+      { gameId: "g1", date: "2026-01-01", count: 1, total: 1 },
+      { gameId: "g0", date: "2025-12-01", count: 1, total: 4 },
+    ];
+    expect(recentHalf(maps)).toEqual({ count: 6, total: 8, recentMatches: 3, matches: 5 });
+    expect(recentHalf(maps.slice(0, 1))).toBeNull();
+    expect(recentHalf(null)).toBeNull();
+    expect(recentHalf(maps.map((item) => ({ ...item, count: 0 })))).toBeNull();
+  });
+});
+
+describe("tied zones", () => {
+  it("adds tied zones' counts match by match", () => {
+    const a = [{ gameId: "g2", date: "2026-02-01", count: 2, total: 5 }, { gameId: "g1", date: "2026-01-01", count: 1, total: 4 }];
+    const b = [{ gameId: "g2", date: "2026-02-01", count: 1, total: 5 }, { gameId: "g1", date: "2026-01-01", count: 2, total: 4 }];
+    expect(sumRecency([a, b])).toEqual([{ gameId: "g2", date: "2026-02-01", count: 3, total: 5 }, { gameId: "g1", date: "2026-01-01", count: 3, total: 4 }]);
+    expect(sumRecency([a, null])).toBeNull();
+    expect(sumRecency([])).toBeNull();
   });
 });

@@ -12,6 +12,10 @@
   --oh-op: #FF5465;
   --oh-op-soft: #FF8A95;
   --oh-on-op: #1A060B;
+  /* Primary buttons: a deeper coral so white text reaches 4.5:1 (#FF5465 gives about 3.1:1). */
+  --oh-op-button: #D93848;
+  --oh-op-button-hover: #C42F3F;
+  --oh-on-op-button: #FFFFFF;
   --oh-purple: #7C6CF2;
   --oh-purple-dim: #4A3A78;
   --oh-blue: #5AB8FF;

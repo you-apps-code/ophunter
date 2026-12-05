@@ -169,6 +169,81 @@ describe("Proposal 3 coach dashboard", () => {
     expect(screen.queryByRole("link", { name: /Pilot/i })).toBeNull();
   });
 
+  it("leads the briefing with when the Op shows up and how its spots spread", async () => {
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard();
+    expect(await screen.findByText("THEIR OPERATOR")).toBeTruthy();
+    expect(screen.getByText("WHEN")).toBeTruthy();
+    expect(screen.getByText(/Only on full buys:/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "A Main or A Site" })).toBeTruthy();
+    expect(screen.getByText("Splits evenly between A Main and A Site: 1 of 2 Op rounds each.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See the 1 round in A Main" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See the 1 round in A Site" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "A Main 1, A Site 1 of 2 rounds" })).toBeTruthy();
+    expect(screen.queryByText(/MAP BY MAP/)).toBeNull();
+    expect(screen.queryByText(/most recent of/)).toBeNull();
+    expect(screen.getByText("The Op never takes the first kill: 0 of 2")).toBeTruthy();
+    expect(screen.getAllByText(/Solid sample|Medium sample|Low sample/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("tab", { name: "20–40 s" }));
+    expect(await screen.findByText("FROM 20 S IT IS")).toBeTruthy();
+    expect(screen.getByText(/Holds its 0–20 s spot until 40 s in/)).toBeTruthy();
+    expect(window.location.search).toContain("phase=20-40s");
+
+    expect(screen.getByText(/Low sample: fewer than 10 Operator rounds/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Current roster only" })).toBeNull();
+  });
+
+  it("never shows the mixed-patch warning, and hides the mixed-roster one when the current roster keeps the same rounds", async () => {
+    const base = fixtureSource();
+    const withWarning = (currentRounds: number, latestRounds = 1): DataSource => ({
+      ...base,
+      async getProfile() {
+        const selected = await base.getProfile("t-def", "testmap", { roster: "all", period: "all", patch: "all" });
+        const header = { ...selected.combination.profile.header, warnings: ["Mixed rosters: 7 players across the sample.", "Mixed major patches: 1, 2."] };
+        const combination = { ...selected.combination, profile: { ...selected.combination.profile, header } };
+        const currentKey = "roster=current&period=all&patch=all";
+        const current = selected.document.combinations[currentKey];
+        const currentHeader = { ...current.profile.header, defense_rounds: currentRounds };
+        const latestKey = "roster=all&period=all&patch=latest";
+        const latest = selected.document.combinations[latestKey];
+        const latestHeader = { ...latest.profile.header, defense_rounds: latestRounds };
+        const document = { ...selected.document, combinations: { ...selected.document.combinations, [currentKey]: { ...current, profile: { ...current.profile, header: currentHeader } }, [latestKey]: { ...latest, profile: { ...latest.profile, header: latestHeader } } } };
+        return { document, combination };
+      },
+    });
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(withWarning(2));
+    expect(await screen.findByText("THEIR OPERATOR")).toBeTruthy();
+    expect(screen.queryByText(/Mixed major patches/)).toBeNull();
+    expect(screen.queryByText(/Mixed rosters/)).toBeNull();
+    expect(screen.getByRole("img", { name: "First kill with the Op 0, carrier dies first 0, something else 2 of 2 rounds" })).toBeTruthy();
+    expect(screen.getByText("Something else")).toBeTruthy();
+
+    cleanup();
+    renderDashboard(withWarning(1));
+    expect(await screen.findByText(/Mixed rosters: 7 players across the sample\./)).toBeTruthy();
+    expect(screen.queryByText(/Mixed major patches/)).toBeNull();
+  });
+
+  it("closes the filters panel on an outside click or Escape", async () => {
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard();
+    const summary = await screen.findByText("Filters · none");
+    const details = summary.closest("details")!;
+    fireEvent.click(summary);
+    await waitFor(() => expect(details.open).toBe(true));
+    expect((screen.getByRole("button", { name: "Reset filters" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(details.open).toBe(false));
+    fireEvent.click(summary);
+    await waitFor(() => expect(details.open).toBe(true));
+    fireEvent.pointerDown(screen.getByRole("combobox", { name: "Roster filter" }));
+    expect(details.open).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(details.open).toBe(false));
+  });
+
   it("keeps the selected phase in the URL from Positions", async () => {
     window.history.replaceState(null, "", "/positions?team=t-def&map=testmap");
     renderDashboard();

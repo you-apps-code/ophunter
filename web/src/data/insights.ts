@@ -190,3 +190,45 @@ export function killLines(events: Array<{ t: number; kind: string; detail: strin
     ? [{ time: event.t, start: event.from_at, end: event.at, operator: event.detail === "operator" }]
     : []);
 }
+export interface ZoneSpread {
+  zones: number;
+  total: number;
+}
+
+/** How many zones a phase's rounds spread over. Null when the per-round positions do not add up to the profile's total. */
+export function zoneSpread(rows: RoundRow[], phaseData: PhaseRound[], total: number): ZoneSpread | null {
+  const keys = new Set(rows.map((row) => `${row.game_id}:${row.number}`));
+  const items = phaseData.filter((item) => keys.has(`${item.row.game_id}:${item.row.number}`));
+  if (!total || items.length !== total) return null;
+  return { zones: new Set(items.map((item) => item.zone)).size, total };
+}
+
+export interface RecentShare {
+  count: number;
+  total: number;
+  recentMatches: number;
+  matches: number;
+}
+
+/** How much of a pattern comes from the newest half of the matches (rounded up). Null with fewer than two matches or no hits. */
+export function recentHalf(maps: MapRecency[] | null): RecentShare | null {
+  if (!maps || maps.length < 2) return null;
+  const recentMatches = Math.ceil(maps.length / 2);
+  const total = maps.reduce((sum, item) => sum + item.count, 0);
+  if (!total) return null;
+  const count = maps.slice(0, recentMatches).reduce((sum, item) => sum + item.count, 0);
+  return { count, total, recentMatches, matches: maps.length };
+}
+
+/** Adds up several patterns' map-by-map counts, such as zones tied for first, match by match. Null if any of them is null. */
+export function sumRecency(lists: Array<MapRecency[] | null>): MapRecency[] | null {
+  if (!lists.length || lists.some((list) => !list)) return null;
+  const byGame = new Map<string, MapRecency>();
+  for (const list of lists as MapRecency[][]) {
+    for (const item of list) {
+      const seen = byGame.get(item.gameId);
+      byGame.set(item.gameId, seen ? { ...seen, count: seen.count + item.count } : { ...item });
+    }
+  }
+  return [...byGame.values()].sort((a, b) => b.date.localeCompare(a.date) || b.gameId.localeCompare(a.gameId));
+}
