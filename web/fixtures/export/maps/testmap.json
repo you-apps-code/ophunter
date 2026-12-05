@@ -1,0 +1,1 @@
+{"map_name":"testmap","callouts":[{"name":"Attacker Side Spawn","u":0.5,"v":0.1,"outside_site":true},{"name":"A Main","u":0.5,"v":0.5,"outside_site":true},{"name":"A Site","u":0.5,"v":0.7,"outside_site":false},{"name":"A Back","u":0.5,"v":0.9,"outside_site":false}],"minimap":null}
