@@ -2,13 +2,13 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import type { KeyboardEvent, ReactNode } from "react";
 import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router";
 import { dataSource } from "../data/source";
-import { combinationRows, mapCrop, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneCall, zonesWithOther } from "../data/insights";
-import type { MapRecency, PhaseRound, Spot, SpotList } from "../data/insights";
+import { combinationRows, mapCrop, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneCall, zoneRounds, zonesWithOther } from "../data/insights";
+import type { MapRecency, PhaseRound, Spot, SpotList, ZoneCall } from "../data/insights";
 import type { RecencyMetric } from "../data/insights";
 import { loadNotes, saveNotes } from "../data/notes";
 import { filterOpponents, monthsSince, opponentOptions, STALE_MONTHS } from "../data/opponents";
 import type { OpponentOption } from "../data/opponents";
-import { agentRuleLabel, carrierCall, carrierPhrase, carrierTies, formatPercent, labelForVerdict, readingReliability, rosterStatus } from "../data/reliability";
+import { agentRuleLabel, carrierCall, carrierPhrase, carrierTies, formatPercent, labelForVerdict, RECENT_CARRIER_MATCHES, readingReliability, recentCarrier, rosterStatus } from "../data/reliability";
 import type { CarrierCall, ReliabilityLabel, ReadingKey } from "../data/reliability";
 import type { Carrier, CoachNotes, DataSource, MapDocument, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, ReliabilityDocument, ReliabilityRow, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
 import { combinationKey, replayRoundKey, replayRoundKeys } from "../data/types";
@@ -356,6 +356,10 @@ const positionReadingByPhase: Record<string, ReadingKey> = {
   "post-plant": "position:post-plant",
 };
 
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function listWords(words: string[]): string {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`;
 }
@@ -375,7 +379,7 @@ function ReadCard({ label, tone, href, sample, phrase, bars }: { label: string; 
     <div className="oh-read-card-head"><span>{label}</span><Link to={href}>Open details →</Link></div>
     <Link className="oh-read-summary" to={href}>{phrase}</Link>
     <div className="oh-read-bars">{bars}</div>
-    {sample && <p className="oh-read-meta">{sample.count}/{sample.total} rounds · {sample.matches} matches</p>}
+    {sample && <p className="oh-read-meta">{sample.total} rounds · {sample.matches} matches</p>}
   </article>;
 }
 
@@ -394,20 +398,30 @@ function phaseReading(selected: SelectedProfile, phase: Profile["opening"][numbe
   const data = phase ? phaseRows(selected.document.rows, selected.combination.positions, phase.phase) : [];
   const keys = new Set(defenseRows.map((row) => `${row.game_id}:${row.number}`));
   const points = data.filter((item) => keys.has(`${item.row.game_id}:${item.row.number}`));
-  const spots = zones.length && points.length === zones[0].share.total ? spotList(points) : null;
-  return { data, spots, call: zoneCall(zones, spots) };
+  const complete = zones.length > 0 && points.length === zones[0].share.total;
+  return { data, spots: complete ? spotList(points) : null, call: zoneCall(zones, complete ? zoneRounds(points) : null) };
+}
+
+function agentList(agents: Array<{ name: string; count: number }>): string {
+  return agents.length === 1 ? mapLabel(agents[0].name) : agents.map((item) => `${mapLabel(item.name)} ${item.count}`).join(", ");
 }
 
 function WhoLine({ call, carrier, roster, href, label }: { call: CarrierCall; carrier: Carrier | null; roster: ReturnType<typeof rosterStatus>["kind"]; href?: string; label: ReliabilityLabel }) {
   const figure = <MetricLink href={href}><strong className="oh-fraction">{call.count}<small>/{call.total}</small></strong></MetricLink>;
   const names = call.names.map((name, index) => <span key={name}>{index === 0 ? "" : index === call.names.length - 1 ? " and " : ", "}<strong className="oh-who-name">{name}</strong></span>);
   const single = call.names.length === 1;
-  const agents = call.shared ? [] : carrier?.agents ?? [];
+  if (call.recent) return <div className="oh-when-line oh-who-line">
+    <span className="oh-when-label">WHO</span>
+    <span><strong className="oh-who-name">{call.recent.name}</strong> <strong className="oh-fraction">{call.recent.count}<small>/{call.recent.total}</small></strong> in the last {RECENT_CARRIER_MATCHES} matches with the Op</span>
+    {call.recent.agents.length > 0 && <span>{agentList(call.recent.agents)}</span>}
+    <span className="oh-when-muted">Overall: {names} {figure}{single ? "" : " each"}{single && roster === "not-current" ? ", not in the current roster" : ""}</span>
+  </div>;
+  const agents = call.shared ? [] : (carrier?.agents ?? []).map((item) => ({ name: item.name, count: item.share.count }));
   return <div className="oh-when-line oh-who-line">
     <span className="oh-when-label">WHO</span>
     {call.shared && <span>{call.names.length ? "No fixed carrier" : "No carrier identified"}</span>}
     {call.names.length > 0 && <span>{names}{call.shared ? (single ? " leads with " : " lead with ") : " "}{figure}{single ? "" : " each"}</span>}
-    {agents.length > 0 && <span>{agents.length === 1 ? mapLabel(agents[0].name) : agents.map((item) => `${mapLabel(item.name)} ${item.share.count}`).join(", ")}</span>}
+    {agents.length > 0 && <span>{agentList(agents)}</span>}
     {call.kind === "small-sample" && <span className="oh-when-muted">only {call.total} Op {call.total === 1 ? "round" : "rounds"} so far</span>}
     {!call.shared && roster !== "unavailable" && <span className="oh-when-muted">{roster === "current" ? "in the current roster" : "not in the current roster"}</span>}
     {call.showTag && <ReliabilityTag label={label} />}
@@ -422,12 +436,12 @@ function BriefingPage() {
     const rows = selected.document.rows;
     const defenseRows = combinationRows(rows, selected.combination.evidence["header.operator_rounds"]);
     const carrier = header.main_carrier;
-    const carrierSummary = carrierTies(defenseRows, carrier);
     const currentRoster = rosterStatus(selected.document, carrier);
     const who = carrierCall({
       operatorRounds: header.operator_rounds.count,
       minimumTrainingRounds: reliability?.constants.minimum_training_rounds,
-      carrier: carrierSummary,
+      carrier: carrierTies(defenseRows, carrier),
+      recent: recentCarrier(defenseRows),
       roster: currentRoster,
     });
     if (who.kind === "none") {
@@ -441,10 +455,12 @@ function BriefingPage() {
     const share = zone?.share ?? null;
     const { data: phaseData, spots, call } = phaseReading(selected, phase, defenseRows);
     const spreadParts = spots ? spotParts(spots) : share ? zonesWithOther(phase?.zones ?? [], share.total).map((item) => ({ name: item.name, count: item.count, other: Boolean(item.other) })) : [];
-    const mapZones = spots ? spots.spots.filter((spot) => !spot.group || spot.tiedForFirst).flatMap((spot) => spot.zones.map((name) => phase?.zones.find((item) => item.name === name) ?? { name, share: makeShare(spot.each, spots.total, header.level), outside_site: map.callouts.find((point) => point.name === name)?.outside_site ?? false })) : phase?.zones ?? [];
+    const spotZones = spots?.spots.flatMap((spot) => spot.zones.map((name) => ({ name, count: spot.each, group: spot.group }))) ?? [];
+    const shownZones = spotZones.length <= MAP_ZONE_LIMIT || call?.kind === "many" ? spotZones : spotZones.filter((item) => !item.group);
+    const mapZones = spots ? shownZones.map(({ name, count }) => phase?.zones.find((item) => item.name === name) ?? { name, share: makeShare(count, spots.total, header.level), outside_site: map.callouts.find((point) => point.name === name)?.outside_site ?? false }) : phase?.zones ?? [];
     const mapCount = mapZones.reduce((sum, item) => sum + item.share.count, 0);
     const leaders = call && call.kind !== "many" ? call.names.flatMap((name) => phase?.zones.filter((item) => item.name === name) ?? []) : [];
-    const tied = leaders.length > 1;
+    const several = leaders.length > 1;
     const recent = phase && leaders.length ? recentHalf(sumRecency(leaders.map((item) => recencyByMap(defenseRows, phase.phase === "0-20s"
       ? { kind: "opening", zone: item.name, share: item.share }
       : { kind: "phase", phase: phase.phase, zone: item.name, share: item.share }, phaseData)))) : null;
@@ -481,14 +497,14 @@ function BriefingPage() {
           {call && share ? <>
             {call.note && <p className="oh-call-summary">{call.note}</p>}
             <ZoneSpreadBar parts={spreadParts} total={share.total} />
-            {recent && <p className="oh-call-note"><strong>{recent.count} of the {recent.total}</strong>{tied ? ` rounds in ${listWords(call.names)}` : ""} come from the {recent.recentMatches} most recent of {recent.matches} matches. <Link to={href("/positions", { phase: phase!.phase })}>See match by match →</Link></p>}
+            {recent && <p className="oh-call-note"><strong>{recent.count} of the {recent.total}</strong>{several ? ` rounds in ${listWords(call.names)}` : ""} come from the {recent.recentMatches} most recent of {recent.matches} matches. <Link to={href("/positions", { phase: phase!.phase })}>See match by match →</Link></p>}
             {phase?.phase === "20-40s" && holds && <p className="oh-call-note">Holds its 0–20 s spot until 40 s in <MetricLink href={shareEvidenceHref(holds, href)}><Fraction share={holds} /></MetricLink> rounds.</p>}
             <div className="oh-call-actions"><Link className="oh-button oh-button-primary" to={href("/positions", { phase: phase?.phase })}>Open the map →</Link>
-              {leaders.map((item) => <Link key={item.name} className="oh-button" to={href("/rounds", { pattern: item.share.pattern, round: undefined })}>See the {item.share.count} {item.share.count === 1 ? "round" : "rounds"}{tied ? ` in ${item.name}` : ""}</Link>)}
+              {leaders.map((item) => <Link key={item.name} className="oh-button" to={href("/rounds", { pattern: item.share.pattern, round: undefined })}>See the {item.share.count} {item.share.count === 1 ? "round" : "rounds"}{several ? ` in ${item.name}` : ""}</Link>)}
             </div>
           </> : <p className="oh-call-summary">No Operator position was recorded in this phase.</p>}
         </section>
-        <TacticalMap map={map} zones={mapZones} selected={call?.names} title={`${mapLabel(map.map_name)} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} footnote={share && mapCount < share.total ? `Not on the map: ${share.total - mapCount} of ${share.total} rounds, in smaller or tied zones` : undefined} />
+        <TacticalMap map={map} zones={mapZones} selected={call?.names} title={`${mapLabel(map.map_name)} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} footnote={share && mapCount < share.total ? `Not on the map: ${share.total - mapCount} of ${share.total} rounds, in smaller zones` : undefined} />
       </div>
       <p className="oh-call-confirm">{mapAgents.length > 0 && <><strong>At map start</strong>, check who is on {listWords(mapAgents.map((item) => mapLabel(item.agent)))}: the agents that carry the Op most on {mapLabel(map.map_name)}. </>}<Link className="oh-method-link" to={href("/method")}>How we tested this</Link></p>
       <section className="oh-reads"><div className="oh-section-head"><div><p className="oh-kicker">COACH READOUT</p><h2>THREE READS FOR THE IGL</h2></div><span>Past rounds, not a forecast.</span></div><div className="oh-read-grid">
@@ -501,7 +517,7 @@ function BriefingPage() {
             <ReadRow label="First kill with the Op" share={fk.operator_kill} swatch="op" /><ReadRow label="Carrier dies first" share={fk.carrier_dies_first} swatch="blue" /><ReadRow label="Something else" share={fk.other} swatch="other" /></>} />
         <ReadCard label="ECONOMY" tone="economy" href={href("/economy")} sample={fullBuy?.share}
           phrase={fullPhrase}
-          bars={<><ReadRow label="Full-buy rounds with an Op" share={fullBuy?.share} bar color="gold" />{otherBuys.length > 0 && <ReadRow label={`${listWords(otherBuys.map((item) => buyLabels[item.name] ?? item.name))} with an Op`} share={makeShare(otherWithOp, otherTotal, header.level)} />}<ReadRow label="Ends the round with it" share={profile.economy.ends_with_operator} /><ReadRow label="Still has it next round" share={profile.economy.has_it_next_round} /></>} />
+          bars={<><ReadRow label="Full-buy rounds with an Op" share={fullBuy?.share} bar color="gold" />{otherBuys.length > 0 && <ReadRow label={`${capitalize(listWords(otherBuys.map((item) => buyLabels[item.name] ?? item.name)))} with an Op`} share={makeShare(otherWithOp, otherTotal, header.level)} />}<ReadRow label="Ends the round with it" share={profile.economy.ends_with_operator} /><ReadRow label="Still has it next round" share={profile.economy.has_it_next_round} /></>} />
       </div></section>
       {profile.economy.could_afford_not_carried_deduction && profile.economy.could_afford_not_carried_deduction.count > 0 && <DeductionNote share={profile.economy.could_afford_not_carried_deduction}>They could afford an Op and did not carry one in <strong>{profile.economy.could_afford_not_carried_deduction.count}/{profile.economy.could_afford_not_carried_deduction.total}</strong> eligible rounds.</DeductionNote>}
     </div>;
@@ -721,6 +737,8 @@ function DeductionNote({ share, children }: { share: Share; children: ReactNode 
 }
 
 const OTHER_SPOT = "other";
+/** More zones than this are not drawn on the Briefing map when they are only tied at the bottom of the list. */
+const MAP_ZONE_LIMIT = 6;
 const buyFilters = [{ value: "full", label: "Full buy" }, { value: "force", label: "Forced" }, { value: "eco", label: "Eco" }, { value: "pistol", label: "Pistol" }];
 
 function PositionsPage() {
@@ -977,7 +995,7 @@ function IGLSheetPage() {
     const carrier = profile.header.main_carrier;
     const full = profile.economy.by_round_type.find((item) => item.name.toLowerCase().includes("full"));
     const deaths = [...profile.first_kill.death_phases].sort((a, b) => b.share.count - a.share.count)[0];
-    const statements: Array<{ n: number; color: string; phrase: string; subtitle: string; share: Share; label?: ReliabilityLabel; metric?: RecencyMetric; tied?: boolean }> = [];
+    const statements: Array<{ n: number; color: string; phrase: string; subtitle: string; share: Share; label?: ReliabilityLabel; metric?: RecencyMetric; several?: boolean }> = [];
     const openingPhase = opening.find((item) => item.phase === "0-20s");
     const latePhase = opening.find((item) => item.phase === "40s-plant");
     const firstOpening = openingPhase?.zones[0];
@@ -991,26 +1009,30 @@ function IGLSheetPage() {
       operatorRounds: profile.header.operator_rounds.count,
       minimumTrainingRounds: reliability?.constants.minimum_training_rounds,
       carrier: carrierTies(rows, carrier),
+      recent: recentCarrier(rows),
       roster: currentRoster,
     });
     if (call.kind !== "none") statements.push({
       n: 1,
       color: "op",
       phrase: carrierPhrase(call),
-      subtitle: call.names.length > 1 ? "Tied on Op rounds, same figure for each" : carrier?.agents.length ? `On ${carrier.agents.map((item) => `${mapLabel(item.name)} ${item.share.count}`).join(", ")}` : "Defense rounds with the Op",
-      share: carrier?.share ?? profile.header.operator_rounds,
+      subtitle: call.recent ? `Most recent with the Op${call.recent.agents.length ? ` · on ${agentList(call.recent.agents)}` : ""} · overall ${call.names.join(" and ")} ${call.count}/${call.total}`
+        : call.names.length > 1 ? "Tied on Op rounds, same figure for each"
+          : carrier?.agents.length ? `On ${agentList(carrier.agents.map((item) => ({ name: item.name, count: item.share.count })))}` : "Defense rounds with the Op",
+      share: call.recent ? makeShare(call.recent.count, call.recent.total, profile.header.level, undefined, RECENT_CARRIER_MATCHES) : carrier?.share ?? profile.header.operator_rounds,
       label: call.showTag ? readingReliability(reliability, "carrier", roster).label : undefined,
     });
+    const levelNote = (zones: ZoneCall) => zones.tied ? " · tied, same figure for each" : " · within one round, highest figure shown";
     if (firstOpening && openingCall) {
-      const tied = openingCall.names.length > 1;
-      const phrase = openingCall.kind === "always" ? `Always opens at ${openingCall.headline}` : openingCall.kind === "many" ? `No fixed opening spot: ${openingCall.names.length} zones tied` : `Most often opens at ${openingCall.headline}`;
-      statements.push({ n: 2, color: "op", phrase, subtitle: tied ? "First 20 s · tied, same figure for each" : `First 20 s · ${firstOpening.outside_site ? "outside the site" : "on site or behind"}`, share: firstOpening.share, label: readingReliability(reliability, "position:0-20s", roster).label, metric: tied ? undefined : { kind: "opening", zone: firstOpening.name, share: firstOpening.share }, tied });
+      const several = openingCall.names.length > 1;
+      const phrase = openingCall.kind === "always" ? `Always opens at ${openingCall.headline}` : openingCall.kind === "many" ? `No fixed opening spot: ${openingCall.names.length} zones ${openingCall.tied ? "tied" : "nearly tied"}` : `Most often opens at ${openingCall.headline}`;
+      statements.push({ n: 2, color: "op", phrase, subtitle: several ? `First 20 s${levelNote(openingCall)}` : `First 20 s · ${firstOpening.outside_site ? "outside the site" : "on site or behind"}`, share: firstOpening.share, label: readingReliability(reliability, "position:0-20s", roster).label, metric: several ? undefined : { kind: "opening", zone: firstOpening.name, share: firstOpening.share }, several });
     }
     if (holdOpening?.total) statements.push({ n: 3, color: "purple", phrase: "Holds its opening spot until 40 s", subtitle: "Opening position held into the next phase", share: holdOpening, label: readingReliability(reliability, "holds-opening", roster).label });
     if (lateZone && lateCall) {
-      const tied = lateCall.names.length > 1;
-      const phrase = lateCall.kind === "always" ? `After 40 s, always at ${lateCall.headline}` : lateCall.kind === "many" ? `After 40 s, no fixed spot: ${lateCall.names.length} zones tied` : `After 40 s, most often at ${lateCall.headline}`;
-      statements.push({ n: 4, color: "blue", phrase, subtitle: `40 s → plant${tied ? " · tied, same figure for each" : ""}`, share: lateZone.share, label: readingReliability(reliability, "position:40s-plant", roster).label, tied });
+      const several = lateCall.names.length > 1;
+      const phrase = lateCall.kind === "always" ? `After 40 s, always at ${lateCall.headline}` : lateCall.kind === "many" ? `After 40 s, no fixed spot: ${lateCall.names.length} zones ${lateCall.tied ? "tied" : "nearly tied"}` : `After 40 s, most often at ${lateCall.headline}`;
+      statements.push({ n: 4, color: "blue", phrase, subtitle: `40 s → plant${several ? levelNote(lateCall) : ""}`, share: lateZone.share, label: readingReliability(reliability, "position:40s-plant", roster).label, several });
     }
     if (profile.first_kill.operator_kill.total > 0) statements.push({ n: 5, color: "op", phrase: "Gets the first kill with the Op", subtitle: "Any player of the team, first kill of the round", share: profile.first_kill.operator_kill, label: readingReliability(reliability, "first-kill:operator", roster).label, metric: { kind: "first-kill", outcome: "operator_kill", share: profile.first_kill.operator_kill } });
     if (profile.first_kill.carrier_dies_first.total > 0) statements.push({ n: 6, color: "blue", phrase: "Carrier dies first", subtitle: deaths ? `Most deaths: ${phaseLabels[deaths.name] ?? deaths.name}` : "Carrier death phase not recorded", share: profile.first_kill.carrier_dies_first, label: readingReliability(reliability, "first-kill:carrier", roster).label, metric: { kind: "first-kill", outcome: "carrier_dies_first", share: profile.first_kill.carrier_dies_first } });
@@ -1031,8 +1053,8 @@ function IGLSheetPage() {
       }
     };
     return <div className="oh-page oh-igl-sheet"><PageHeader number="06 · IGL SHEET" title={`${profile.header.team_name.toUpperCase()}’S OP ON ${profile.header.map_name.toUpperCase()}`} subtitle="One screen for the IGL before the match. Figures from the export, notes from the staff." aside={<div className="oh-page-actions"><button className="oh-button" type="button" onClick={() => void copyText()}>{copied ? "Copied" : "Copy as text"}</button><button className="oh-button oh-button-primary" type="button" onClick={() => window.print()}>Export PDF</button></div>} />
-      <div className="oh-igl-strip"><EdgeTile label="SAMPLE" value={`${profile.header.level} · ${new Set(rows.map((row) => row.game_id)).size} maps · ${profile.header.operator_rounds.count} Op rounds`} /><EdgeTile label="MAIN CARRIER" value={!call.names.length ? "No carrier" : call.shared ? "No fixed carrier" : call.names[0]}>{call.names.length === 1 && !call.shared && currentRoster.kind === "not-current" && <small>not in the current roster</small>}</EdgeTile><EdgeTile label="WINDOW" value={`${profile.header.first_date ?? "—"} — ${profile.header.last_date ?? "—"}`} /></div>
-      <div className="oh-igl-layout"><section className="oh-what-data oh-panel"><p className="oh-kicker">WHAT THE DATA SAYS</p>{statements.map((item) => <Link className={`oh-igl-statement is-${item.color}`} key={item.n} to={href("/rounds", { pattern: item.tied ? undefined : item.share.pattern || undefined, round: undefined })}><span className="oh-igl-number">{item.n}</span><span className="oh-igl-copy"><strong>{item.phrase}</strong><small>{item.subtitle} · {item.share.matches} matches</small>{item.label && <ReliabilityTag label={item.label} />}{"metric" in item && item.metric && <MapByMap compact rows={rows} metric={item.metric} />}</span><b>{item.share.count}<small>/{item.share.total}</small></b></Link>)}</section>
+      <div className="oh-igl-strip"><EdgeTile label="SAMPLE" value={`${profile.header.level} · ${new Set(rows.map((row) => row.game_id)).size} maps · ${profile.header.operator_rounds.count} Op rounds`} /><EdgeTile label="MAIN CARRIER" value={!call.names.length ? "No carrier" : call.recent ? call.recent.name : call.shared ? "No fixed carrier" : call.names[0]}>{call.recent ? <small>in the last {RECENT_CARRIER_MATCHES} matches</small> : call.names.length === 1 && !call.shared && currentRoster.kind === "not-current" && <small>not in the current roster</small>}</EdgeTile><EdgeTile label="WINDOW" value={`${profile.header.first_date ?? "—"} — ${profile.header.last_date ?? "—"}`} /></div>
+      <div className="oh-igl-layout"><section className="oh-what-data oh-panel"><p className="oh-kicker">WHAT THE DATA SAYS</p>{statements.map((item) => <Link className={`oh-igl-statement is-${item.color}`} key={item.n} to={href("/rounds", { pattern: item.several ? undefined : item.share.pattern || undefined, round: undefined })}><span className="oh-igl-number">{item.n}</span><span className="oh-igl-copy"><strong>{item.phrase}</strong><small>{item.subtitle} · {item.share.matches} matches</small>{item.label && <ReliabilityTag label={item.label} />}{"metric" in item && item.metric && <MapByMap compact rows={rows} metric={item.metric} />}</span><b>{item.share.count}<small>/{item.share.total}</small></b></Link>)}</section>
         <CoachNotesPanel notes={notes} onChange={(value) => { setDirty(true); setNotes(value); }} status={noteStatus} error={noteError} />
       </div>
     </div>;

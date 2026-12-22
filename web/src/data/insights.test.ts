@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { alphaBounds, killLines, mapCrop, openingCounts, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneCall, zonesWithOther } from "./insights";
+import { alphaBounds, killLines, mapCrop, openingCounts, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneCall, zoneRounds, zonesWithOther } from "./insights";
 import type { ProfilePosition, RoundRow, Share } from "./types";
 
 const share = (count: number, total: number): Share => ({ count, total, matches: 2, level: "solid", pattern: "pattern" });
@@ -85,20 +85,22 @@ describe("dashboard insights", () => {
 });
 describe("briefing spread and recency", () => {
 
-  it("headlines the most common zone without choosing among ties", () => {
-    const spots = (counts: Record<string, number>) => spotList(Object.entries(counts).flatMap(([zone, count]) => Array.from({ length: count }, () => ({ zone }))));
+  it("headlines the most common zone only when it leads by more than one round", () => {
+    const rounds = (counts: Record<string, number>) => zoneRounds(Object.entries(counts).flatMap(([zone, count]) => Array.from({ length: count }, () => ({ zone }))));
     const top = (counts: Record<string, number>) => {
       const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
       return Object.entries(counts).slice(0, 3).map(([name, count]) => ({ name, share: share(count, total) }));
     };
-    const call = (counts: Record<string, number>) => zoneCall(top(counts), spots(counts));
+    const call = (counts: Record<string, number>) => zoneCall(top(counts), rounds(counts));
 
     expect(call({ "C Site": 9, "B Site": 5, "B Main": 4, "A Link": 2 })).toMatchObject({ kind: "single", eyebrow: "Most seen at · 9 of 20 rounds", headline: "C Site", note: "No fixed spot: 4 zones." });
     expect(call({ "C Site": 6, "B Site": 4 })).toMatchObject({ kind: "single", note: "Spreads over 2 zones." });
     expect(call({ "C Site": 12 })).toMatchObject({ kind: "always", eyebrow: "Always seen at · 12 of 12 rounds", headline: "C Site", note: null });
-    expect(call({ "A Main": 1, "B Main": 1 })).toMatchObject({ kind: "tied", eyebrow: "Most seen at · tied, 1 of 2 rounds each", headline: "A Main or B Main", note: "Splits evenly between A Main and B Main." });
-    expect(call({ "A Main": 4, "B Main": 4, "C Main": 1 })).toMatchObject({ kind: "tied", note: "No fixed spot: 3 zones." });
+    expect(call({ "A Main": 1, "B Main": 1 })).toMatchObject({ kind: "level", tied: true, eyebrow: "Most seen at · tied, 1 of 2 rounds each", headline: "A Main or B Main", note: "Splits evenly between A Main and B Main." });
+    expect(call({ "B Main": 5, "A Main": 4, "C Main": 2 })).toMatchObject({ kind: "level", tied: false, eyebrow: "Most seen at · 5 and 4 of 11 rounds", headline: "B Main or A Main", note: "No fixed spot: 3 zones." });
+    expect(call({ "B Main": 5, "A Main": 4 })).toMatchObject({ note: "Splits almost evenly between B Main and A Main." });
     expect(call({ "A Main": 1, "B Main": 1, "C Main": 1, "D Main": 1 })).toMatchObject({ kind: "many", names: ["A Main", "B Main", "C Main", "D Main"], eyebrow: "4 zones tied · 1 of 4 rounds each", headline: "No fixed spot", note: null });
+    expect(call({ "A Main": 4, "B Main": 3, "C Main": 3, "D Main": 1 })).toMatchObject({ kind: "many", tied: false, eyebrow: "3 zones nearly tied · 3–4 of 11 rounds each", note: "4 zones in total." });
     expect(zoneCall(top({ "C Site": 9, "B Site": 5, "B Main": 4, "A Link": 2 }), null)).toMatchObject({ kind: "single", headline: "C Site", note: "Its top 3 spots cover 18 of 20 rounds." });
     expect(zoneCall([], null)).toBeNull();
   });

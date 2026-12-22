@@ -360,7 +360,7 @@ describe("Proposal 3 coach dashboard", () => {
     expect(screen.getAllByText("Not tested").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Copy as text" }));
     await waitFor(() => expect(clipboard).toHaveBeenCalled());
-    expect(clipboard.mock.calls[0][0]).toMatch(/1\. Expect D1 on the Op — 2\/2 · 1 matches · On Jett 2/);
+    expect(clipboard.mock.calls[0][0]).toMatch(/1\. Expect D1 on the Op — 2\/2 · 1 matches · On Jett/);
     expect(clipboard.mock.calls[0][0]).toMatch(/2\. Most often opens at A Main or A Site — 1\/2 .* tied, same figure for each/);
     expect(clipboard.mock.calls[0][0]).toMatch(/4\. After 40 s, most often at A Main or A Site — 1\/2/);
     expect(screen.getByText("Holds its opening spot until 40 s")).toBeTruthy();
@@ -547,6 +547,36 @@ describe("Proposal 3 coach dashboard", () => {
     expect(screen.getByText("Always seen at · 2 of 2 rounds")).toBeTruthy();
     expect(screen.getAllByText("Not tested").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Low sample|Medium sample|Solid sample/).length).toBeGreaterThan(0);
+  });
+
+  it("puts a recent change of carrier first in the Briefing and the IGL sheet", async () => {
+    const base = fixtureSource();
+    const source: DataSource = {
+      ...base,
+      async getProfile(team, mapName, filters) {
+        const selected = await base.getProfile(team, mapName, filters);
+        const [first] = selected.document.rows;
+        const rows = Array.from({ length: 12 }, (_, index) => ({ ...first, number: index + 1, agent: "yoru", carrier: index < 8 ? "kairo" : "vexa", game_id: `game-${index}`, date: `2026-01-${String(index + 1).padStart(2, "0")}` }));
+        const all = rows.map((_, index) => index);
+        const evidence = { ...selected.combination.evidence["header.operator_rounds"], rounds: all, matched: all };
+        const { profile } = selected.combination;
+        const header = { ...profile.header, operator_rounds: { ...profile.header.operator_rounds, count: 12, total: 12 } };
+        return { document: { ...selected.document, rows }, combination: { ...selected.combination, profile: { ...profile, header }, evidence: { ...selected.combination.evidence, "header.operator_rounds": evidence } } };
+      },
+    };
+    const reliability: ReliabilityDocument = { schema_version: 2, maps: [], constants: { minimum_training_rounds: 8 }, results: [validationRow("base", "repeats", 0.67)] };
+    source.getReliability = async () => reliability;
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    await screen.findByText("THE CALL · DEFENSE");
+    expect(whoLine()).toBe("WHOvexa 3/3 in the last 3 matches with the OpYoruOverall: kairo 8/12");
+    expect(screen.queryByText("Tends to repeat")).toBeNull();
+
+    cleanup();
+    window.history.replaceState(null, "", "/igl-sheet?team=t-def&map=testmap");
+    renderDashboard(source);
+    expect(await screen.findByText("Op lately on vexa, earlier kairo")).toBeTruthy();
+    expect(screen.getByText("MAIN CARRIER").parentElement?.textContent).toBe("MAIN CARRIERvexain the last 3 matches");
   });
 
   it("says when a phase has no recorded position and keeps the carrier line", async () => {

@@ -269,43 +269,59 @@ export function spotList(points: Array<{ zone: string }>, size = 3): SpotList {
 }
 
 export interface ZoneCall {
-  kind: "always" | "single" | "tied" | "many";
-  /** Every zone tied for the most rounds. */
+  kind: "always" | "single" | "level" | "many";
+  /** The most common zone, and every other within one round of it. */
   names: string[];
-  /** Rounds in each of those zones. */
-  count: number;
+  /** Whether those zones have exactly the same rounds. */
+  tied: boolean;
   total: number;
   eyebrow: string;
   headline: string;
   note: string | null;
 }
 
+export interface ZoneRounds {
+  name: string;
+  count: number;
+}
+
+/** Rounds in every zone, most common first. */
+export function zoneRounds(points: Array<{ zone: string }>): ZoneRounds[] {
+  const counts = new Map<string, number>();
+  for (const point of points) counts.set(point.zone, (counts.get(point.zone) ?? 0) + 1);
+  return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 /**
- * How to headline the most common zone of a phase. The profile lists only its top zones, so `spots` (all
- * recorded rounds) decides the ties when it is available. Three or more tied zones are not a spot.
+ * How to headline the most common zone of a phase. One round of difference is not a lead, so zones within one
+ * round of the first share the headline, and three or more are not a spot. The profile lists only its top
+ * zones, so `all` (every recorded round) decides when it is available.
  */
-export function zoneCall(zones: Array<{ name: string; share: Share }>, spots: SpotList | null): ZoneCall | null {
+export function zoneCall(zones: Array<{ name: string; share: Share }>, all: ZoneRounds[] | null): ZoneCall | null {
   if (!zones.length) return null;
   const { total } = zones[0].share;
-  const first = spots?.spots[0];
-  const count = first?.each ?? zones[0].share.count;
-  const names = !spots || !first ? zones.filter((zone) => zone.share.count === count).map((zone) => zone.name)
-    : first.group ? first.zones
-      : spots.spots.filter((spot, index) => index === 0 || (spot.tiedForFirst && !spot.group)).map((spot) => spot.key);
-  const all = spots?.zones ?? null;
-  const covered = zones.reduce((sum, zone) => sum + zone.share.count, 0);
-  const spread = all === null ? `Its top ${zones.length} spots cover ${covered} of ${total} rounds.` : null;
-  if (names.length > 2) return {
-    kind: "many", names, count, total, eyebrow: `${names.length} zones tied · ${count} of ${total} rounds each`, headline: "No fixed spot",
-    note: spread ?? (all! > names.length ? `${all} zones in total.` : null),
+  const ranked = all ?? zones.map((zone) => ({ name: zone.name, count: zone.share.count }));
+  const top = ranked[0].count;
+  const level = ranked.filter((zone) => zone.count >= top - 1);
+  const names = level.map((zone) => zone.name);
+  const low = level.at(-1)!.count;
+  const tied = low === top;
+  const covered = ranked.reduce((sum, zone) => sum + zone.count, 0);
+  const partial = all ? null : `Its top ${ranked.length} spots cover ${covered} of ${total} rounds.`;
+  const base = { names, tied, total };
+  if (level.length > 2) return {
+    ...base, kind: "many", headline: "No fixed spot",
+    eyebrow: `${level.length} zones ${tied ? `tied · ${top}` : `nearly tied · ${low}–${top}`} of ${total} rounds each`,
+    note: partial ?? (ranked.length > level.length ? `${ranked.length} zones in total.` : null),
   };
-  if (names.length === 2) return {
-    kind: "tied", names, count, total, eyebrow: `Most seen at · tied, ${count} of ${total} rounds each`, headline: names.join(" or "),
-    note: spread ?? (all === 2 ? `Splits evenly between ${names.join(" and ")}.` : `No fixed spot: ${all} zones.`),
+  if (level.length === 2) return {
+    ...base, kind: "level", headline: names.join(" or "),
+    eyebrow: tied ? `Most seen at · tied, ${top} of ${total} rounds each` : `Most seen at · ${top} and ${low} of ${total} rounds`,
+    note: partial ?? (ranked.length === 2 ? `Splits ${tied ? "evenly" : "almost evenly"} between ${names.join(" and ")}.` : `No fixed spot: ${ranked.length} zones.`),
   };
-  if (count === total) return { kind: "always", names, count, total, eyebrow: `Always seen at · ${count} of ${total} rounds`, headline: names[0], note: null };
+  if (top === total) return { ...base, kind: "always", eyebrow: `Always seen at · ${top} of ${total} rounds`, headline: names[0], note: null };
   return {
-    kind: "single", names, count, total, eyebrow: `Most seen at · ${count} of ${total} rounds`, headline: names[0],
-    note: spread ?? (count * 2 < total ? `No fixed spot: ${all} zones.` : `Spreads over ${all} zones.`),
+    ...base, kind: "single", eyebrow: `Most seen at · ${top} of ${total} rounds`, headline: names[0],
+    note: partial ?? (top * 2 < total ? `No fixed spot: ${ranked.length} zones.` : `Spreads over ${ranked.length} zones.`),
   };
 }
