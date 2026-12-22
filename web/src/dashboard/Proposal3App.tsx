@@ -8,7 +8,7 @@ import type { RecencyMetric } from "../data/insights";
 import { loadNotes, saveNotes } from "../data/notes";
 import { filterOpponents, monthsSince, opponentOptions, STALE_MONTHS } from "../data/opponents";
 import type { OpponentOption } from "../data/opponents";
-import { agentRuleLabel, carrierCall, carrierPhrase, carrierTies, formatPercent, labelForVerdict, RECENT_CARRIER_MATCHES, readingReliability, recentCarrier, rosterStatus } from "../data/reliability";
+import { agentRuleLabel, carrierCall, carrierPhrase, carrierTies, currentRosterNames, formatPercent, labelForVerdict, RECENT_CARRIER_MATCHES, readingReliability, recentCarrier, rosterStatus } from "../data/reliability";
 import type { CarrierCall, ReliabilityLabel, ReadingKey } from "../data/reliability";
 import type { Carrier, CoachNotes, DataSource, MapDocument, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, ReliabilityDocument, ReliabilityRow, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
 import { combinationKey, replayRoundKey, replayRoundKeys } from "../data/types";
@@ -424,6 +424,7 @@ function WhoLine({ call, carrier, roster, href, label }: { call: CarrierCall; ca
     {agents.length > 0 && <span>{agentList(agents)}</span>}
     {call.kind === "small-sample" && <span className="oh-when-muted">only {call.total} Op {call.total === 1 ? "round" : "rounds"} so far</span>}
     {!call.shared && roster !== "unavailable" && <span className="oh-when-muted">{roster === "current" ? "in the current roster" : "not in the current roster"}</span>}
+    {call.standIn && <span className="oh-when-muted">Last {RECENT_CARRIER_MATCHES} matches with the Op: <strong className="oh-who-name">{call.standIn.name}</strong> {call.standIn.count}/{call.standIn.total}, not in the current roster</span>}
     {call.showTag && <ReliabilityTag label={label} />}
   </div>;
 }
@@ -441,7 +442,7 @@ function BriefingPage() {
       operatorRounds: header.operator_rounds.count,
       minimumTrainingRounds: reliability?.constants.minimum_training_rounds,
       carrier: carrierTies(defenseRows, carrier),
-      recent: recentCarrier(defenseRows),
+      recent: recentCarrier(defenseRows, currentRosterNames(selected.document)),
       roster: currentRoster,
     });
     if (who.kind === "none") {
@@ -1009,7 +1010,7 @@ function IGLSheetPage() {
       operatorRounds: profile.header.operator_rounds.count,
       minimumTrainingRounds: reliability?.constants.minimum_training_rounds,
       carrier: carrierTies(rows, carrier),
-      recent: recentCarrier(rows),
+      recent: recentCarrier(rows, currentRosterNames(selected.document)),
       roster: currentRoster,
     });
     if (call.kind !== "none") statements.push({
@@ -1018,7 +1019,7 @@ function IGLSheetPage() {
       phrase: carrierPhrase(call),
       subtitle: call.recent ? `Most recent with the Op${call.recent.agents.length ? ` · on ${agentList(call.recent.agents)}` : ""} · overall ${call.names.join(" and ")} ${call.count}/${call.total}`
         : call.names.length > 1 ? "Tied on Op rounds, same figure for each"
-          : carrier?.agents.length ? `On ${agentList(carrier.agents.map((item) => ({ name: item.name, count: item.share.count })))}` : "Defense rounds with the Op",
+          : `${carrier?.agents.length ? `On ${agentList(carrier.agents.map((item) => ({ name: item.name, count: item.share.count })))}` : "Defense rounds with the Op"}${call.standIn ? ` · last ${RECENT_CARRIER_MATCHES} matches with the Op: ${call.standIn.name} ${call.standIn.count}/${call.standIn.total}, not in the current roster` : ""}`,
       share: call.recent ? makeShare(call.recent.count, call.recent.total, profile.header.level, undefined, RECENT_CARRIER_MATCHES) : carrier?.share ?? profile.header.operator_rounds,
       label: call.showTag ? readingReliability(reliability, "carrier", roster).label : undefined,
     });

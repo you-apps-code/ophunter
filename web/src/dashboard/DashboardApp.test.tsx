@@ -551,6 +551,7 @@ describe("Proposal 3 coach dashboard", () => {
 
   it("puts a recent change of carrier first in the Briefing and the IGL sheet", async () => {
     const base = fixtureSource();
+    let rosterNames = ["vexa", "D1"];
     const source: DataSource = {
       ...base,
       async getProfile(team, mapName, filters) {
@@ -561,7 +562,11 @@ describe("Proposal 3 coach dashboard", () => {
         const evidence = { ...selected.combination.evidence["header.operator_rounds"], rounds: all, matched: all };
         const { profile } = selected.combination;
         const header = { ...profile.header, operator_rounds: { ...profile.header.operator_rounds, count: 12, total: 12 } };
-        return { document: { ...selected.document, rows }, combination: { ...selected.combination, profile: { ...profile, header }, evidence: { ...selected.combination.evidence, "header.operator_rounds": evidence } } };
+        const currentKey = "roster=current&period=all&patch=all";
+        const current = selected.document.combinations[currentKey];
+        const roster = { player_ids: ["p-vexa", "d1"], names: rosterNames, as_of: "2026-01-12", min_players: 4 };
+        const combinations = { ...selected.document.combinations, [currentKey]: { ...current, profile: { ...current.profile, header: { ...current.profile.header, filters: { ...current.profile.header.filters, roster } } } } };
+        return { document: { ...selected.document, rows, combinations }, combination: { ...selected.combination, profile: { ...profile, header }, evidence: { ...selected.combination.evidence, "header.operator_rounds": evidence } } };
       },
     };
     const reliability: ReliabilityDocument = { schema_version: 2, maps: [], constants: { minimum_training_rounds: 8 }, results: [validationRow("base", "repeats", 0.67)] };
@@ -577,6 +582,14 @@ describe("Proposal 3 coach dashboard", () => {
     renderDashboard(source);
     expect(await screen.findByText("Op lately on vexa, earlier kairo")).toBeTruthy();
     expect(screen.getByText("MAIN CARRIER").parentElement?.textContent).toBe("MAIN CARRIERvexain the last 3 matches");
+
+    cleanup();
+    rosterNames = ["kairo", "D1"];
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    await screen.findByText("THE CALL · DEFENSE");
+    expect(whoLine()).toBe("WHOkairo 8/12Jettin the current rosterLast 3 matches with the Op: vexa 3/3, not in the current roster");
+    expect(screen.queryByText("Tends to repeat")).toBeNull();
   });
 
   it("says when a phase has no recorded position and keeps the carrier line", async () => {

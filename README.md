@@ -36,9 +36,10 @@ most in the selected phase, beside the map, with the carrier on one supporting l
 the IGL and any deduction note follow. The phase selector changes the zone and the map, not the
 carrier, and zones within one round of each other share the headline: two are both named, and three
 or more are reported as no fixed spot. When someone else has carried the Operator in the last three
-matches with one, that player comes first and the overall figure second. `/method` explains the
-validation and is linked from the Briefing and footer, not the main navigation. The former pilot
-remains available as a backup at `/pilot` without a navigation link.
+matches with one, that player comes first and the overall figure second, unless the player is no
+longer in the current roster. `/method` explains the validation and is linked from the Briefing and
+footer, not the main navigation. The former pilot remains available as a backup at `/pilot` without
+a navigation link.
 
 Every exported figure shows its `X/N` sample and opens the corresponding rounds on the Rounds page;
 the local export includes a replay for every defensive round. Positions shows one observed point per

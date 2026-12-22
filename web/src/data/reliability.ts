@@ -111,13 +111,15 @@ export interface RecentCarrier {
   count: number;
   total: number;
   agents: Array<{ name: string; count: number }>;
+  /** Null when the current roster is unknown. */
+  inRoster: boolean | null;
 }
 
 /**
  * Who carried the Operator in at least half of the rounds of the last three matches with one. Null when nobody
  * did, or when there are not more than three such matches to compare with.
  */
-export function recentCarrier(operatorRounds: RoundRow[]): RecentCarrier | null {
+export function recentCarrier(operatorRounds: RoundRow[], rosterNames: string[] | null): RecentCarrier | null {
   const carried = operatorRounds.filter((row) => row.carrier);
   const matches = [...new Map(carried.map((row) => [row.game_id, row.date]))]
     .sort((a, b) => b[1].localeCompare(a[1]) || b[0].localeCompare(a[0]));
@@ -133,6 +135,7 @@ export function recentCarrier(operatorRounds: RoundRow[]): RecentCarrier | null 
   return {
     name: lead.names[0], count: lead.count, total: rows.length,
     agents: [...agents].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "en")),
+    inRoster: rosterNames && rosterNames.some((name) => name.toLowerCase() === lead.names[0].toLowerCase()),
   };
 }
 
@@ -141,8 +144,10 @@ export interface CarrierCall extends CarrierLead {
   /** No player has at least half of the Operator rounds, or several are tied. */
   shared: boolean;
   total: number;
-  /** Set when someone other than the overall leader has carried it lately. */
+  /** Set when someone other than the overall leader has carried it lately and may still do so. */
   recent: RecentCarrier | null;
+  /** The same, for a player who is no longer in the current roster: worth knowing, not worth expecting. */
+  standIn: RecentCarrier | null;
   showTag: boolean;
 }
 
@@ -156,7 +161,9 @@ export function carrierCall(input: {
 }): CarrierCall {
   const { operatorRounds, minimumTrainingRounds, carrier, roster } = input;
   const shared = carrier.names.length !== 1 || carrier.count * 2 < operatorRounds;
-  const recent = input.recent && !carrier.names.some((name) => name.toLowerCase() === input.recent!.name.toLowerCase()) ? input.recent : null;
+  const other = input.recent && !carrier.names.some((name) => name.toLowerCase() === input.recent!.name.toLowerCase()) ? input.recent : null;
+  const recent = other?.inRoster === false ? null : other;
+  const standIn = other?.inRoster === false ? other : null;
   const kind = operatorRounds === 0 ? "none"
     : minimumTrainingRounds !== undefined && operatorRounds < minimumTrainingRounds ? "small-sample"
       : recent ? "changed"
@@ -165,7 +172,8 @@ export function carrierCall(input: {
             : "expect";
   return {
     ...carrier, kind, shared, total: operatorRounds, recent: kind === "changed" ? recent : null,
-    showTag: kind === "expect" && minimumTrainingRounds !== undefined,
+    standIn: kind === "none" || kind === "small-sample" ? null : standIn,
+    showTag: kind === "expect" && !standIn && minimumTrainingRounds !== undefined,
   };
 }
 
@@ -181,7 +189,13 @@ export function carrierPhrase(call: CarrierCall): string {
   if (call.shared) return `No fixed carrier: ${names} ${call.names.length > 1 ? "lead" : "leads"}`;
   if (call.kind === "small-sample") return `Op on ${names} so far`;
   if (call.kind === "past") return `Past carrier: ${names}, not in the current roster`;
-  return `Expect ${names} on the Op`;
+  return call.standIn ? `Op most often on ${names}` : `Expect ${names} on the Op`;
+}
+
+export function currentRosterNames(document: TeamMapDocument): string[] | null {
+  return Object.entries(document.combinations)
+    .find(([key, combination]) => key.startsWith("roster=current&") && Boolean(combination.profile.header.filters.roster?.names.length))
+    ?.[1].profile.header.filters.roster?.names ?? null;
 }
 
 export function rosterStatus(

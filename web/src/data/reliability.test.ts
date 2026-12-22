@@ -154,18 +154,26 @@ describe("reliability data", () => {
     const match = (day: number, names: string[]) => names.map((name) => ({ ...round(name), agent: "yoru", game_id: `game-${day}`, date: `2026-01-0${day}` }));
     const old = [...match(1, ["kairo", "kairo", "kairo", "kairo"]), ...match(2, ["kairo", "kairo", "kairo"])];
     const rows = [...old, ...match(3, ["vexa"]), ...match(4, ["vexa", "kairo"]), ...match(5, ["vexa", "vexa"])];
-    const recent = recentCarrier(rows);
-    expect(recent).toEqual({ name: "vexa", count: 4, total: 5, agents: [{ name: "yoru", count: 4 }] });
+    const recent = recentCarrier(rows, null);
+    expect(recent).toEqual({ name: "vexa", count: 4, total: 5, agents: [{ name: "yoru", count: 4 }], inRoster: null });
     const roster = { kind: "unavailable" as const, date: null };
     const call = carrierCall({ operatorRounds: rows.length, minimumTrainingRounds: 8, carrier: carrierTies(rows, null), recent, roster });
     expect(call).toMatchObject({ kind: "changed", names: ["kairo"], count: 8, total: 12, showTag: false });
     expect(carrierPhrase(call)).toBe("Op lately on vexa, earlier kairo");
 
-    expect(recentCarrier([...old, ...match(3, ["vexa"])])).toBeNull();
-    expect(recentCarrier([...old, ...match(3, ["vexa"]), ...match(4, ["kairo"]), ...match(5, ["nilo"])])).toBeNull();
-    const same = carrierCall({ operatorRounds: 12, minimumTrainingRounds: 8, carrier: { names: ["Kairo"], count: 8 }, recent: { name: "kairo", count: 3, total: 3, agents: [] }, roster });
+    expect(recentCarrier([...old, ...match(3, ["vexa"])], null)).toBeNull();
+    expect(recentCarrier([...old, ...match(3, ["vexa"]), ...match(4, ["kairo"]), ...match(5, ["nilo"])], null)).toBeNull();
+    const same = carrierCall({ operatorRounds: 12, minimumTrainingRounds: 8, carrier: { names: ["Kairo"], count: 8 }, recent: { name: "kairo", count: 3, total: 3, agents: [], inRoster: true }, roster });
     expect(same).toMatchObject({ kind: "expect", recent: null, showTag: true });
     expect(carrierCall({ operatorRounds: 7, minimumTrainingRounds: 8, carrier: { names: ["kairo"], count: 5 }, recent, roster })).toMatchObject({ kind: "small-sample", recent: null });
+
+    const promoted = recentCarrier(rows, ["Vexa", "nilo"]);
+    expect(promoted?.inRoster).toBe(true);
+    expect(carrierCall({ operatorRounds: 12, minimumTrainingRounds: 8, carrier: carrierTies(rows, null), recent: promoted, roster })).toMatchObject({ kind: "changed", standIn: null });
+    const left = recentCarrier(rows, ["kairo", "nilo"]);
+    const kept = carrierCall({ operatorRounds: 12, minimumTrainingRounds: 8, carrier: carrierTies(rows, null), recent: left, roster: { kind: "current", date: null } });
+    expect(kept).toMatchObject({ kind: "expect", recent: null, standIn: { name: "vexa", count: 4, total: 5 }, showTag: false });
+    expect(carrierPhrase(kept)).toBe("Op most often on kairo");
   });
 
   it("checks the current roster date and handles a map without roster data", () => {
