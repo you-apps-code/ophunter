@@ -53,6 +53,10 @@ How the work is split between the developer and the AI tools, and how the result
 - The first rule for "forward or back" worked position by position, and the audit caught the flaw: the same zone came out forward in one round and back in another. A coach could not read that in ten seconds, so forward became a property of the zone, with per-map overrides for a coach to correct.
 - `ophunter audit` draws twenty sampled Operator openings on the minimap for a human to check. It also surfaced the open question that only a real coach can settle: whether an Operator at the mouth of a corridor, right next to the site, counts as forward. The answer was to stop calling it "forward": the product now says "outside the site" or "on site or behind", which is exactly what is measured.
 
+### 2026-12-22: out-of-sample profile validation (Junie)
+
+- Added a cache-only Python/CLI validation that tests historical Operator profile readings against later matches, with explicit sample gates, a simple reference, grouped uncertainty estimates and reproducible synthetic tests.
+
 ## What AI accelerated
 
 To be filled in at the end, with concrete examples and time saved.

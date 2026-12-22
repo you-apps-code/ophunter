@@ -105,6 +105,7 @@ uv run ophunter build --map lotus          # parse every series of the map into 
 uv run ophunter rounds --map lotus --series SERIES_ID [--json]
 uv run ophunter audit --map lotus          # draw sampled Operator openings for manual review
 uv run ophunter profile --team NAME_OR_ID --map lotus [--json]  # Operator profile on defense
+uv run ophunter validate [--map lotus] [--workers N] [--json]  # validate readings on later matches
 uv run ophunter rounds --team NAME_OR_ID --map lotus [--pattern ID] [--json]  # rounds behind a figure
 uv run ophunter replay --map lotus --series SERIES_ID --round N [--json]  # 2D replay of one round
 uv run ophunter export --full --map lotus [--team NAME_OR_ID]  # static local web data in cache/
@@ -115,6 +116,8 @@ uv run ophunter export --full --map lotus [--team NAME_OR_ID]  # static local we
 Every figure has a pattern ID (for example `opening.0-20s.zone.c-main`). `rounds --team T --map M` lists every figure with its ID, and `--pattern ID` lists the rounds behind it, newest first, with series, rival, economy, carrier, opening zone, first kill and result, and whether each round matches the pattern or is an exception. It takes the same filters as `profile`, and the rounds come from the same computation as the figure.
 
 `replay` prints the round's timeline (kills, Operator hits, abilities and the plant, with zones) and draws the whole round on the minimap into `cache/checks/`. With `--json` it gives the full replay for a player: the ten players, their positions over time in game units and as a 0-1 position on the minimap, and every event. View directions are not shown: GRID gives them only when an ability is cast. Rounds cached before the planter was recorded need `ophunter build` again.
+
+`validate` reads only maps already present in `cache/rounds/`; it never rebuilds the cache or reads GRID feeds. With no `--map` it uses every cached map; repeat `--map` to select maps and use `--workers` to set the parallel process count. The aggregate JSON is written to the ignored `cache/validation/validation.json`; `--json` also prints it to stdout.
 
 `cache/` holds data derived from GRID and the minimap images: it is ignored by git and must never be committed. Set `OPHUNTER_CACHE_DIR` to move it.
 

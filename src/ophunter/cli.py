@@ -43,6 +43,7 @@ from ophunter.queries import NoCachedRounds, NoDefenseRounds, load_profile
 from ophunter.replay import build_replay, replay_lines, replay_svg, replay_to_dict
 from ophunter.rounds import Round, round_to_dict
 from ophunter.store import build_map, iter_cached_rounds, load_rounds, series_cache_path
+from ophunter.validation import run_validation
 from ophunter.zones import MapGeometry, position_at, presence
 
 DEFAULT_CHECK_SERIES = 5
@@ -384,6 +385,61 @@ def export(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def validate(settings: Settings, args: argparse.Namespace) -> int:
+    """Measure whether Operator profile readings repeat in later cached matches."""
+    try:
+        result = run_validation(settings, args.map, args.workers)
+    except (FileNotFoundError, ValueError) as error:
+        print(f"Validation failed: {error}")
+        return 2
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0
+    print(
+        f"Validated {len(result['maps'])} maps in {result['elapsed_seconds']:.1f}s; "
+        f"JSON: {result['output']}"
+    )
+    print(
+        "Metric                         Variant  Teams  Cases  Rounds  Team     Reference  "
+        "Difference  Verdict"
+    )
+    for row in result["results"]:
+        if row["map"] != "total":
+            continue
+        team_value = "-" if row["team_value"] is None else f"{row['team_value']:.3f}"
+        reference = "-" if row["reference_value"] is None else f"{row['reference_value']:.3f}"
+        difference = "-" if row["difference"] is None else f"{row['difference']:+.3f}"
+        print(
+            f"{row['metric']:<30} {row['variant']:<7} "
+            f"{row['distinct_teams']:>5} {row['team_map_cases']:>6} "
+            f"{row['rounds_evaluated']:>7} {team_value:>7} {reference:>10} "
+            f"{difference:>11} {row['verdict']}"
+        )
+    print()
+    print("Carrier, secondary per-agent reference (agent known only once the map starts)")
+    print("Variant  Teams  Rounds  Team     Agent ref  Difference  CI95")
+    for row in result["results"]:
+        if row["map"] != "total" or row["metric"] != "carrier":
+            continue
+        team_value = "-" if row["team_value"] is None else f"{row['team_value']:.3f}"
+        agent = (
+            "-" if row["agent_reference_value"] is None else f"{row['agent_reference_value']:.3f}"
+        )
+        difference = "-" if row["agent_difference"] is None else f"{row['agent_difference']:+.3f}"
+        interval = (
+            "-"
+            if row["agent_ci95"] is None
+            else f"[{row['agent_ci95'][0]:+.3f}, {row['agent_ci95'][1]:+.3f}]"
+        )
+        print(
+            f"{row['variant']:<7} {row['distinct_teams']:>6} {row['rounds_evaluated']:>7} "
+            f"{team_value:>7} {agent:>10} {difference:>11}  {interval}"
+        )
+    omitted = sum(item["cases"] for item in result["omissions"])
+    print(f"Omitted metric cases: {omitted}")
+    return 0
+
+
 def _iso_date(value: str) -> str:
     try:
         return date.fromisoformat(value).isoformat()
@@ -455,6 +511,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--team", action="append", help="team name or ID; repeat to select more"
     )
     export_cmd.add_argument("--out", type=Path, help="output directory below OPHUNTER_CACHE_DIR")
+    validate_cmd = commands.add_parser(
+        "validate", help="validate profile readings against later cached matches"
+    )
+    validate_cmd.add_argument("--map", action="append", help="cached map; repeat to select more")
+    validate_cmd.add_argument("--workers", type=int, help="parallel map processes")
+    validate_cmd.add_argument("--json", action="store_true", help="machine-readable output")
     return parser
 
 
@@ -479,6 +541,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return profile(settings, args)
     if args.command == "export":
         return export(settings, args)
+    if args.command == "validate":
+        return validate(settings, args)
     return 2
 
 
