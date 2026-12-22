@@ -4,6 +4,7 @@ import calendar
 import json
 import re
 import shutil
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, date, datetime
@@ -17,6 +18,11 @@ from ophunter.profile import Evidence, Profile, profile_to_dict, round_key
 from ophunter.queries import MapData, NoDefenseRounds, find_team, load_map, profile_for_team
 from ophunter.replay import build_replay, replay_to_dict
 from ophunter.rounds import Round
+from ophunter.validation import (
+    ReferenceSummary,
+    agent_counts,
+    agent_rates,
+)
 
 SCHEMA_VERSION = 2
 ROSTERS = ("all", "current")
@@ -29,6 +35,7 @@ COMBINATIONS = tuple(
     for patch in PATCHES
 )
 HEADLINE_REPLAY_LIMIT = 3
+MIN_AGENT_APPEARANCES = 100
 
 
 class DemoExportNotConfigured(RuntimeError):
@@ -112,6 +119,60 @@ def _filter_values(last_date: str, latest_patch: str | None) -> dict[str, Any]:
     }
 
 
+def validation_path(settings: Settings) -> Path:
+    return settings.cache_dir / "validation" / "validation.json"
+
+
+def _reliability_document(payload: Mapping[str, Any]) -> dict[str, Any]:
+    fields = (
+        "metric",
+        "kind",
+        "variant",
+        "distinct_teams",
+        "team_map_cases",
+        "rounds_evaluated",
+        "team_value",
+        "reference_value",
+        "difference",
+        "ci95",
+        "verdict",
+    )
+    rows = []
+    for row in payload.get("results", []):
+        if not isinstance(row, dict) or row.get("map") != "total":
+            continue
+        result = {field: row.get(field) for field in fields}
+        if row.get("metric") == "carrier":
+            result.update(
+                {
+                    "agent_reference_value": row.get("agent_reference_value"),
+                    "agent_difference": row.get("agent_difference"),
+                    "agent_ci95": row.get("agent_ci95"),
+                }
+            )
+        rows.append(result)
+    constant_names = (
+        "minimum_matches",
+        "minimum_training_rounds",
+        "minimum_evaluation_rounds",
+        "minimum_reference_rounds",
+        "smoothing_strength",
+        "bootstrap_repetitions",
+        "bootstrap_seed",
+    )
+    constants = {
+        name: payload["constants"][name]
+        for name in constant_names
+        if name in payload.get("constants", {})
+    }
+    return {
+        "schema_version": 2,
+        "maps": payload.get("maps", []),
+        "constants": constants,
+        "results": rows,
+    }
+
+
 def _combination_positions(
     profile: Profile,
     row_indexes: Mapping[tuple[str, int], int],
@@ -152,6 +213,43 @@ def _replay_json(round_data: Round, map_data: MapData) -> dict[str, Any]:
     return replay
 
 
+def _operator_agents(map_data: MapData) -> list[dict[str, Any]]:
+    defense_by_team: dict[str, list[Round]] = defaultdict(list)
+    for round_data in map_data.rounds:
+        defender = round_data.team("defender")
+        if defender is not None:
+            defense_by_team[defender.team_id].append(round_data)
+    counts: Counter[str] = Counter()
+    appearances: Counter[str] = Counter()
+    for team_id, rounds in defense_by_team.items():
+        team_carries, team_appearances = agent_counts(rounds, team_id)
+        counts.update(team_carries)
+        appearances.update(team_appearances)
+    rates = agent_rates(
+        ReferenceSummary(
+            {},
+            {},
+            Counter(),
+            sum(len(rounds) for rounds in defense_by_team.values()),
+            counts,
+            appearances,
+        )
+    )
+    agents = [
+        {
+            "agent": agent,
+            "operator_rounds": counts[agent],
+            "defense_rounds": appearances[agent],
+            "rate": rate,
+        }
+        for agent, rate in rates.items()
+        if appearances[agent] >= MIN_AGENT_APPEARANCES and counts[agent] > 0
+    ]
+    return sorted(
+        agents, key=lambda item: (-item["rate"], -item["defense_rounds"], item["agent"].casefold())
+    )
+
+
 def _map_document(map_data: MapData, settings: Settings, output: Path) -> dict[str, Any]:
     map_component = _component(map_data.map_name)
     image = settings.minimaps_dir / f"{map_data.map_name}.png"
@@ -176,7 +274,12 @@ def _map_document(map_data: MapData, settings: Settings, output: Path) -> dict[s
                 "outside_site": map_data.geometry.is_outside_site(zone),
             }
         )
-    return {"map_name": map_data.map_name, "callouts": callouts, "minimap": image_path}
+    return {
+        "map_name": map_data.map_name,
+        "callouts": callouts,
+        "minimap": image_path,
+        "operator_agents": _operator_agents(map_data),
+    }
 
 
 def _evidence_document(
@@ -372,6 +475,16 @@ def export_full(
             if summary is not None:
                 team_summaries.append(summary)
 
+    validation_file = validation_path(settings)
+    reliability_file = output / "reliability.json"
+    reliability_path: str | None = None
+    if validation_file.is_file():
+        validation_payload = json.loads(validation_file.read_text(encoding="utf-8"))
+        _write_json(reliability_file, _reliability_document(validation_payload))
+        reliability_path = "reliability.json"
+    else:
+        reliability_file.unlink(missing_ok=True)
+
     _write_json(output / "teams.json", team_summaries)
     _write_json(
         output / "manifest.json",
@@ -382,6 +495,7 @@ def export_full(
             "combinations": list(COMBINATIONS),
             "filters": {"roster": list(ROSTERS), "period": list(PERIODS), "patch": list(PATCHES)},
             "teams_path": "teams.json",
+            "reliability_path": reliability_path,
         },
     )
     return output

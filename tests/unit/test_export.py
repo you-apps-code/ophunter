@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+from argparse import Namespace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ophunter.export import (
     _subtract_months,
     export_demo,
     export_full,
+    validation_path,
 )
 from ophunter.maps import Callout, MapCalibration, save_calibration
 from ophunter.rounds import PlayerRound, Round, TeamRound, Track
@@ -42,9 +44,13 @@ def _round(
     game_id: str = "game-1",
     day: str | None = None,
     patch: str = "1.0",
+    agent: str = "jett",
+    operator_carrier: bool = True,
 ) -> Round:
     defenders = tuple(
-        PlayerRound(f"d{i}", f"D{i}", "t-def", "jett", 9000, 5000, False, i == 1, False)
+        PlayerRound(
+            f"d{i}", f"D{i}", "t-def", agent, 9000, 5000, False, operator_carrier and i == 1, False
+        )
         for i in range(1, 6)
     )
     attackers = tuple(
@@ -109,6 +115,14 @@ def test_full_export_normalizes_rows_and_writes_every_defense_replay(tmp_path: P
         "patch": ["all", "latest"],
     }
     assert "roster_reference_date" not in manifest["maps"]["testmap"]
+    assert manifest["reliability_path"] is None
+    assert not (output / "reliability.json").exists()
+    assert (
+        json.loads((output / "maps" / "testmap.json").read_text(encoding="utf-8"))[
+            "operator_agents"
+        ]
+        == []
+    )
 
     [team] = json.loads((output / "teams.json").read_text(encoding="utf-8"))
     profile_file = output / team["path"]
@@ -205,6 +219,108 @@ def test_demo_export_fails_closed_and_full_export_stays_in_cache(tmp_path: Path)
     assert main(["export", "--demo"]) == 2
     with pytest.raises(ValueError, match="inside the ignored cache"):
         export_full(settings, ["testmap"], ["t-def"], tmp_path / "public")
+
+
+def test_export_includes_only_total_reliability_rows_without_local_paths(tmp_path: Path) -> None:
+    settings = _fixture_data(tmp_path)
+    validation_path(settings).parent.mkdir(parents=True)
+    validation_path(settings).write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "maps": ["testmap"],
+                "output": "/private/cache/validation.json",
+                "workers": 4,
+                "constants": {"minimum_training_rounds": 8, "bootstrap_seed": 20261222},
+                "results": [
+                    {
+                        "metric": "carrier",
+                        "kind": "choice",
+                        "variant": "base",
+                        "map": "total",
+                        "distinct_teams": 20,
+                        "team_map_cases": 35,
+                        "rounds_evaluated": 80,
+                        "team_value": 0.6,
+                        "reference_value": 0.2,
+                        "difference": 0.4,
+                        "ci95": [0.2, 0.5],
+                        "verdict": "repeats",
+                        "agent_reference_value": 0.8,
+                        "agent_difference": -0.2,
+                        "agent_ci95": [-0.3, -0.1],
+                        "source_path": "/private/input.json",
+                    },
+                    {
+                        "metric": "carrier",
+                        "kind": "choice",
+                        "variant": "base",
+                        "map": "testmap",
+                        "distinct_teams": 2,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    output = export_full(settings, ["testmap"], ["t-def"])
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    reliability = json.loads((output / manifest["reliability_path"]).read_text(encoding="utf-8"))
+
+    assert manifest["reliability_path"] == "reliability.json"
+    assert reliability["constants"] == {"minimum_training_rounds": 8, "bootstrap_seed": 20261222}
+    assert len(reliability["results"]) == 1
+    assert reliability["results"][0] == {
+        "metric": "carrier",
+        "kind": "choice",
+        "variant": "base",
+        "distinct_teams": 20,
+        "team_map_cases": 35,
+        "rounds_evaluated": 80,
+        "team_value": 0.6,
+        "reference_value": 0.2,
+        "difference": 0.4,
+        "ci95": [0.2, 0.5],
+        "verdict": "repeats",
+        "agent_reference_value": 0.8,
+        "agent_difference": -0.2,
+        "agent_ci95": [-0.3, -0.1],
+    }
+    assert "/private" not in json.dumps(reliability)
+
+
+def test_operator_agents_use_minimum_appearances_and_sort_by_rate(tmp_path: Path) -> None:
+    settings = _fixture_data(tmp_path)
+    rounds = [
+        *(_round(number, 4000, day="2026-01-02", agent="jett") for number in range(1, 41)),
+        *(
+            _round(number, 4000, day="2026-01-02", agent="raze", operator_carrier=number == 41)
+            for number in range(41, 61)
+        ),
+        *(_round(number, 4000, day="2026-01-02", agent="sage") for number in range(61, 80)),
+    ]
+    save_rounds(settings.cache_dir / "rounds" / "testmap" / "series-1.json", rounds)
+
+    output = export_full(settings, ["testmap"], ["t-def"])
+    map_document = json.loads((output / "maps" / "testmap.json").read_text(encoding="utf-8"))
+
+    assert map_document["operator_agents"] == [
+        {"agent": "jett", "operator_rounds": 40, "defense_rounds": 200, "rate": 0.2},
+        {"agent": "raze", "operator_rounds": 1, "defense_rounds": 100, "rate": 0.01},
+    ]
+
+
+def test_export_cli_warns_when_validation_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = _fixture_data(tmp_path)
+
+    assert (
+        cli.export(settings, Namespace(demo=False, map=["testmap"], team=["t-def"], out=None)) == 0
+    )
+
+    assert "Warning: validation.json not found" in capsys.readouterr().out
 
 
 def test_export_cli_demo_never_writes_the_full_export(

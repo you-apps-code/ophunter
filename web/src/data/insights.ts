@@ -190,19 +190,6 @@ export function killLines(events: Array<{ t: number; kind: string; detail: strin
     ? [{ time: event.t, start: event.from_at, end: event.at, operator: event.detail === "operator" }]
     : []);
 }
-export interface ZoneSpread {
-  zones: number;
-  total: number;
-}
-
-/** How many zones a phase's rounds spread over. Null when the per-round positions do not add up to the profile's total. */
-export function zoneSpread(rows: RoundRow[], phaseData: PhaseRound[], total: number): ZoneSpread | null {
-  const keys = new Set(rows.map((row) => `${row.game_id}:${row.number}`));
-  const items = phaseData.filter((item) => keys.has(`${item.row.game_id}:${item.row.number}`));
-  if (!total || items.length !== total) return null;
-  return { zones: new Set(items.map((item) => item.zone)).size, total };
-}
-
 export interface RecentShare {
   count: number;
   total: number;
@@ -278,5 +265,47 @@ export function spotList(points: Array<{ zone: string }>, size = 3): SpotList {
     spots,
     other: { count: points.filter((point) => !listed.has(point.zone)).length, zones: ranked.length - listed.size },
     zones: ranked.length,
+  };
+}
+
+export interface ZoneCall {
+  kind: "always" | "single" | "tied" | "many";
+  /** Every zone tied for the most rounds. */
+  names: string[];
+  /** Rounds in each of those zones. */
+  count: number;
+  total: number;
+  eyebrow: string;
+  headline: string;
+  note: string | null;
+}
+
+/**
+ * How to headline the most common zone of a phase. The profile lists only its top zones, so `spots` (all
+ * recorded rounds) decides the ties when it is available. Three or more tied zones are not a spot.
+ */
+export function zoneCall(zones: Array<{ name: string; share: Share }>, spots: SpotList | null): ZoneCall | null {
+  if (!zones.length) return null;
+  const { total } = zones[0].share;
+  const first = spots?.spots[0];
+  const count = first?.each ?? zones[0].share.count;
+  const names = !spots || !first ? zones.filter((zone) => zone.share.count === count).map((zone) => zone.name)
+    : first.group ? first.zones
+      : spots.spots.filter((spot, index) => index === 0 || (spot.tiedForFirst && !spot.group)).map((spot) => spot.key);
+  const all = spots?.zones ?? null;
+  const covered = zones.reduce((sum, zone) => sum + zone.share.count, 0);
+  const spread = all === null ? `Its top ${zones.length} spots cover ${covered} of ${total} rounds.` : null;
+  if (names.length > 2) return {
+    kind: "many", names, count, total, eyebrow: `${names.length} zones tied · ${count} of ${total} rounds each`, headline: "No fixed spot",
+    note: spread ?? (all! > names.length ? `${all} zones in total.` : null),
+  };
+  if (names.length === 2) return {
+    kind: "tied", names, count, total, eyebrow: `Most seen at · tied, ${count} of ${total} rounds each`, headline: names.join(" or "),
+    note: spread ?? (all === 2 ? `Splits evenly between ${names.join(" and ")}.` : `No fixed spot: ${all} zones.`),
+  };
+  if (count === total) return { kind: "always", names, count, total, eyebrow: `Always seen at · ${count} of ${total} rounds`, headline: names[0], note: null };
+  return {
+    kind: "single", names, count, total, eyebrow: `Most seen at · ${count} of ${total} rounds`, headline: names[0],
+    note: spread ?? (count * 2 < total ? `No fixed spot: ${all} zones.` : `Spreads over ${all} zones.`),
   };
 }

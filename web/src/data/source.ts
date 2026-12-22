@@ -4,6 +4,7 @@ import type {
   Manifest,
   MapDocument,
   ProfileFilters,
+  ReliabilityDocument,
   Replay,
   SelectedProfile,
   TeamMapDocument,
@@ -71,6 +72,16 @@ export function createDataSource(fetcher: typeof fetch = fetch): DataSource {
   return {
     async getManifest() {
       return readJson<Manifest>("manifest.json");
+    },
+    async getReliability() {
+      const manifest = await readJson<Manifest>("manifest.json");
+      if (!manifest.reliability_path) return null;
+      try {
+        return await readJson<ReliabilityDocument>(manifest.reliability_path);
+      } catch (error) {
+        if (error instanceof MissingDataError) return null;
+        throw error;
+      }
     },
     async getTeams() {
       const manifest = await readJson<Manifest>("manifest.json");

@@ -7,9 +7,13 @@ import { describe, expect, it, vi } from "vitest";
 import { combinationKey, replayRoundKey, replayRoundKeys, type TeamMapDocument } from "./types";
 import { createDataSource, DataRequestError, MissingDataError } from "./source";
 
-function fixtureSource(profile: unknown = teamDocument) {
+function fixtureSource(
+  profile: unknown = teamDocument,
+  reliabilityPath: string | null = null,
+  reliability: unknown = undefined,
+) {
   const files: Record<string, unknown> = {
-    "/data/manifest.json": manifest,
+    "/data/manifest.json": { ...manifest, reliability_path: reliabilityPath },
     "/data/teams.json": teams,
     "/data/maps/testmap.json": {
       map_name: "testmap",
@@ -20,6 +24,7 @@ function fixtureSource(profile: unknown = teamDocument) {
     "/data/replays/testmap/game-1-1.json": replay,
     "/data/replays/testmap/game-1-2.json": replayTwo,
   };
+  if (reliabilityPath && reliability !== undefined) files[`/data/${reliabilityPath}`] = reliability;
   const fetcher: typeof fetch = vi.fn(async (input) => {
     const body = files[new URL(String(input), "http://localhost").pathname];
     return body
@@ -30,6 +35,18 @@ function fixtureSource(profile: unknown = teamDocument) {
 }
 
 describe("static data source", () => {
+  it("loads optional reliability and tolerates old exports or a missing file", async () => {
+    const oldExport = fixtureSource();
+    expect(await oldExport.source.getReliability()).toBeNull();
+
+    const missingFile = fixtureSource(teamDocument, "reliability.json");
+    expect(await missingFile.source.getReliability()).toBeNull();
+
+    const reliability = { schema_version: 2, maps: [], constants: {}, results: [] };
+    const withReliability = fixtureSource(teamDocument, "reliability.json", reliability);
+    expect(await withReliability.source.getReliability()).toEqual(reliability);
+  });
+
   it("loads a profile, evidence and its replay through the data layer", async () => {
     const { source } = fixtureSource();
     const filters = { roster: "all" as const };

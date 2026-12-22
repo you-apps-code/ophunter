@@ -529,13 +529,128 @@ a.oh-read-row:hover .oh-read-row-label { color: var(--oh-text); }
   .oh-two-metrics { grid-template-columns: 1fr; }
   .oh-phase-bar { grid-template-columns: 95px minmax(0, 1fr) 54px; gap: 7px; font-size: 11px; }
 }
-@media print {
-  body, .oh-app { background: white !important; color: #141414 !important; }
-  .oh-header, .oh-footer, .oh-page-actions, .oh-nav { display: none !important; }
-  .oh-main { width: 100%; padding: 0; }
-  .oh-igl-sheet .oh-page-heading h1, .oh-igl-statement, .oh-what-data, .oh-coach-notes, .oh-igl-strip .oh-edge-tile { color: #141414 !important; background: white !important; }
-  .oh-igl-layout { grid-template-columns: 1.2fr .8fr; }
-  .oh-coach-notes textarea { min-height: 58px; border-color: #888; color: #141414; }
-  a { color: #141414 !important; text-decoration: none; }
-}
 .oh-filter-panel > .oh-button { justify-self: start; margin-top: 4px; }
+
+/* Briefing call and method page */
+.oh-footer a, .oh-method-link { color: var(--oh-op-soft); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.oh-footer a:focus-visible, .oh-method-link:focus-visible { outline: 3px solid var(--oh-gold); outline-offset: 3px; border-radius: 3px; }
+.oh-call-layout { align-items: stretch; }
+.oh-call-card { display: flex; flex-direction: column; padding: 24px 26px; }
+.oh-call-top { margin-bottom: 0; }
+.oh-call-label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 14px; color: var(--oh-muted); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+.oh-call-label .oh-reliability-tag { letter-spacing: 0; text-transform: none; }
+.oh-when-line { margin-top: 14px; }
+.oh-who-line { margin-top: 6px; padding-block: 8px; border-left-color: var(--oh-line-strong); background: none; font-size: 14px; }
+.oh-who-line .oh-when-label { color: var(--oh-muted); }
+.oh-who-line .oh-reliability-tag { margin-left: auto; }
+.oh-who-name { color: var(--oh-text); }
+.oh-call-confirm { margin: 14px 4px 0; color: var(--oh-muted); font-size: 13px; line-height: 1.45; }
+.oh-call-confirm strong { color: var(--oh-text-2); }
+.oh-call-summary { line-height: 1.45; }
+.oh-call-card > .oh-zone-spread { margin: 2px 0 0; }
+.oh-call-card > .oh-zone-hero + .oh-zone-spread { margin-top: 14px; }
+.oh-call-actions { margin-top: 12px; }
+.oh-call-layout > .oh-map-card { display: flex; flex-direction: column; align-self: stretch; }
+.oh-reads { margin-top: 20px; }
+.oh-section-head { margin: 0 0 12px; }
+.oh-section-head h2 { margin: 0; font-size: 19px; letter-spacing: .04em; }
+.oh-section-head .oh-kicker { margin: 0 0 4px; }
+.oh-read-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--oh-muted); font-size: 11px; font-weight: 700; letter-spacing: .05em; }
+.oh-read-card-head a { color: var(--oh-op-soft); font-size: 11px; letter-spacing: 0; text-decoration: underline; }
+.oh-read-summary { display: block; margin: 10px 0 12px; color: var(--oh-text); font-size: 18px; font-weight: 700; line-height: 1.3; text-decoration: none; }
+.oh-read-bars { display: grid; gap: 3px; }
+.oh-read-meta { margin: 10px 0 0; color: var(--oh-muted); font-size: 11px; }
+.oh-read-row { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; padding: 8px 0; border-top: 1px solid rgb(255 255 255 / 8%); color: var(--oh-text); text-decoration: none; }
+.oh-read-row .oh-share-bar { grid-column: 1 / -1; height: 6px; }
+.oh-read-row .oh-share-bar.is-gold > span { background: var(--oh-gold); }
+.oh-read-row .oh-read-row-label { min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--oh-muted); }
+.oh-read-row > strong { color: var(--oh-text); white-space: nowrap; }
+.oh-read-swatch { width: 10px; height: 10px; flex: none; border-radius: 2px; }
+.oh-read-swatch.is-op { background: var(--oh-op); }
+.oh-read-swatch.is-blue { background: var(--oh-blue); }
+.oh-read-swatch.is-other { background: var(--oh-line-strong); }
+.oh-reliability-tag { width: fit-content; min-height: 27px; display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--oh-line-strong); border-radius: 999px; background: var(--oh-raised); color: var(--oh-text); font-size: 11px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
+.oh-reliability-tag > span { font-size: 13px; }
+.oh-reliability-tag.is-repeat { border-style: solid; }
+.oh-reliability-tag.is-history { border-style: dashed; }
+.oh-reliability-tag.is-insufficient { border-width: 2px; }
+.oh-reliability-tag.is-untested { border-style: dotted; }
+.oh-method-page > .oh-page-heading h1 { text-transform: none; }
+.oh-method-intro { max-width: 920px; display: grid; gap: 9px; margin: 20px 0; padding: 22px 24px; border-left: 4px solid var(--oh-op); border-radius: 0 18px 18px 0; background: var(--oh-surface); }
+.oh-method-intro p { margin: 0; color: var(--oh-text-2); font-size: 15px; line-height: 1.6; }
+.oh-method-labels strong { color: var(--oh-text); }
+.oh-method-untested { max-width: 920px; margin: 14px 0; color: var(--oh-text-2); font-size: 13px; line-height: 1.55; }
+.oh-method-untested strong { color: var(--oh-text); }
+.oh-method-table-wrap { margin: 20px 0; }
+.oh-method-table th, .oh-method-table td { min-width: 130px; vertical-align: top; }
+.oh-method-table th:first-child { min-width: 190px; }
+.oh-method-table td:nth-child(2) { min-width: 250px; }
+.oh-method-table td:nth-child(4) { min-width: 240px; }
+.oh-method-carrier-extra { display: grid; gap: 9px; margin-top: 11px; }
+.oh-method-carrier-extra small { color: var(--oh-text-2); line-height: 1.6; }
+.oh-method-carrier-extra .oh-reliability-tag { margin: 0 3px; }
+.oh-method-limits { max-width: 920px; margin: 24px 0; padding: 20px 24px; border-radius: 18px; background: var(--oh-surface); }
+.oh-method-limits h2 { margin: 0 0 10px; font-size: 18px; }
+.oh-method-limits ul { display: grid; gap: 8px; margin: 0; padding-left: 20px; color: var(--oh-text-2); font-size: 14px; line-height: 1.5; }
+
+@media (min-width: 981px) {
+  .oh-call-layout { grid-template-columns: minmax(0, 1.12fr) minmax(340px, .88fr); }
+  .oh-call-layout > .oh-map-card .oh-map-body, .oh-call-layout > .oh-map-card .oh-map-canvas { flex: 1 1 auto; display: flex; flex-direction: column; }
+  .oh-call-layout > .oh-map-card svg { flex: 1 1 0; min-height: 360px; max-height: none; aspect-ratio: auto; }
+}
+
+@media (max-width: 700px) {
+  .oh-call-card { padding: 16px; }
+  .oh-call-top { gap: 8px; }
+  .oh-call-top .oh-kicker { margin: 0; }
+  .oh-when-line { gap: 4px 12px; margin-top: 10px; padding: 9px 12px; font-size: 14px; }
+  .oh-who-line { margin-top: 4px; padding-block: 6px; }
+  .oh-call-label { flex-wrap: nowrap; margin-top: 12px; font-size: 11px; letter-spacing: .04em; }
+  .oh-call-summary { margin: 6px 0 10px; }
+  .oh-call-note { margin-top: 10px; padding: 9px 12px; }
+  .oh-method-intro, .oh-method-limits { padding: 17px; }
+  .oh-method-table { width: 100%; min-width: 0; display: block; }
+  .oh-method-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .oh-method-table tbody { display: grid; gap: 9px; }
+  .oh-method-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 13px; border: 1px solid var(--oh-line); border-radius: 14px; background: var(--oh-surface); }
+  .oh-method-table tbody th[scope="row"] { grid-column: 1 / -1; min-width: 0; padding: 0 0 5px; border: 0; font-size: 13px; }
+  .oh-method-table tbody td { min-width: 0 !important; padding: 0; border: 0; font-size: 11px; }
+  .oh-method-table tbody td::before { display: block; margin-bottom: 4px; color: var(--oh-faint); font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .oh-method-table tbody td:nth-child(2)::before { content: "Result"; }
+  .oh-method-table tbody td:nth-child(3)::before { content: "Label"; }
+  .oh-method-table tbody td:nth-child(4)::before { content: "Sample"; }
+  .oh-method-table tbody td:nth-child(2) { grid-column: 1 / -1; }
+  .oh-method-carrier-extra .oh-reliability-tag { white-space: normal; }
+  .oh-footer { display: grid; gap: 6px; }
+}
+
+/* The IGL sheet on paper: dark text on white, one page. Last, so it wins over the screen rules. */
+@media print {
+  @page { margin: 11mm; }
+  :root {
+    color-scheme: light !important;
+    --oh-bg: #fff !important; --oh-text: #141414 !important; --oh-text-2: #2b2b2b !important; --oh-muted: #4a4a4a !important; --oh-faint: #5c5c5c !important;
+    --oh-line: #bbb !important; --oh-line-strong: #888 !important; --oh-surface: #fff !important; --oh-surface-2: #fff !important; --oh-raised: #fff !important;
+    --oh-card-main: #fff !important; --oh-card-secondary: #fff !important;
+    --oh-op-soft: #b3202f !important; --oh-blue: #1c5f94 !important; --oh-gold: #7a5600 !important; --oh-won: #14684f !important;
+  }
+  html, body, .oh-app { min-height: 0; background: white !important; color: #141414 !important; }
+  .oh-page { animation: none; }
+  .oh-header, .oh-footer, .oh-page-actions, .oh-nav, .oh-notes-status { display: none !important; }
+  .oh-main { width: 100%; padding: 0; }
+  a { color: #141414 !important; text-decoration: none; }
+  .oh-page-heading { margin: 0 0 12px; }
+  .oh-igl-sheet .oh-page-heading h1 { font-size: 36px; }
+  .oh-igl-strip .oh-edge-tile { min-height: 0; background: none; }
+  .oh-edge-tile > strong { overflow: visible; font-size: 13px; white-space: normal; }
+  .oh-igl-layout { grid-template-columns: 1.35fr .65fr; }
+  .oh-what-data, .oh-coach-notes { padding: 4px 0; border-radius: 0; }
+  .oh-igl-statement { min-height: 0; margin: 5px 0; padding: 6px 10px; background: none !important; break-inside: avoid; }
+  .oh-igl-copy { gap: 2px; }
+  .oh-igl-copy > strong { font-size: 14px; }
+  .oh-igl-statement > b { font-size: 26px; }
+  .oh-reliability-tag { min-height: 0; padding: 1px 7px; font-size: 10px; }
+  .oh-coach-notes h2 { font-size: 14px; }
+  .oh-coach-notes textarea { min-height: 110px; resize: none; }
+  .oh-coach-notes textarea::placeholder { color: transparent; }
+}

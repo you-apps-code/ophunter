@@ -57,6 +57,13 @@ How the work is split between the developer and the AI tools, and how the result
 
 - Added a cache-only Python/CLI validation that tests historical Operator profile readings against later matches, with explicit sample gates, a simple reference, grouped uncertainty estimates and reproducible synthetic tests.
 
+### 2026-12-22: reliability labels and zone-led briefing (Junie, then Claude Code)
+
+- Junie added the optional schema-2 reliability export, the map-wide Operator agent rates, the reliability labels and the `/method` page.
+- A first briefing led with the carrier because it was the most repeatable reading. The developer questioned its use to a coach, so the headline went back to the zone, with the carrier on one supporting line; Claude Code reviewed the work and implemented this last change.
+- The phase selector changes only the zone and the map. The carrier line and the zone headline each follow one tested rule, shared by the Briefing and the IGL sheet, covering shared or past carriers, small samples and tied zones.
+- `/method` remains outside main navigation; it shows one base result per reading, with current-roster and agent comparisons under the carrier. Synthetic web tests cover both rules, legacy exports, ties and phase changes.
+
 ## What AI accelerated
 
 To be filled in at the end, with concrete examples and time saved.

@@ -4,7 +4,7 @@ import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardApp } from "./DashboardApp";
 import { MissingDataError } from "../data/source";
-import type { DataSource, EvidenceResult, MapDocument, Replay, SelectedProfile, TeamMapDocument, TeamSummary } from "../data/types";
+import type { DataSource, EvidenceResult, MapDocument, ReliabilityDocument, ReliabilityRow, Replay, SelectedProfile, TeamMapDocument, TeamSummary } from "../data/types";
 import map from "../../fixtures/export/maps/testmap.json";
 import roundOne from "../../fixtures/export/replays/testmap/game-1-1.json";
 import roundTwo from "../../fixtures/export/replays/testmap/game-1-2.json";
@@ -34,10 +34,10 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-function fixtureSource(): DataSource {
+function fixtureSource(reliability: ReliabilityDocument | null = null, mapOverride?: MapDocument): DataSource {
   const document = teamDocument as TeamMapDocument;
   const teamList = teams as TeamSummary[];
-  const mapDocument = map as MapDocument;
+  const mapDocument = mapOverride ?? (map as MapDocument);
   const matchingReplay = roundOne as Replay;
   const exceptionReplay = roundTwo as Replay;
   const selected: SelectedProfile = { document, combination: document.combinations["roster=all&period=all&patch=all"] };
@@ -52,6 +52,7 @@ function fixtureSource(): DataSource {
         teams_path: "teams.json",
       };
     },
+    async getReliability() { return reliability; },
     async getTeams() { return teamList; },
     async getMap() { return mapDocument; },
     async getProfile(): Promise<SelectedProfile> { return selected; },
@@ -77,6 +78,26 @@ function renderDashboard(source = fixtureSource()) {
   return render(<BrowserRouter><DashboardApp source={source} /></BrowserRouter>);
 }
 
+function whoLine() {
+  return document.querySelector(".oh-who-line")?.textContent;
+}
+
+function validationRow(variant: string, verdict: ReliabilityRow["verdict"], value: number): ReliabilityRow {
+  return {
+    metric: "carrier",
+    kind: "choice",
+    variant,
+    distinct_teams: 24,
+    team_map_cases: 40,
+    rounds_evaluated: 160,
+    team_value: value,
+    reference_value: 0.4,
+    difference: value - 0.4,
+    ci95: [value - 0.1, value + 0.1],
+    verdict,
+  };
+}
+
 describe("Proposal 3 coach dashboard", () => {
   it("finds an opponent, shows its maps and opens the coach briefing", async () => {
     renderDashboard();
@@ -89,8 +110,12 @@ describe("Proposal 3 coach dashboard", () => {
     const card = screen.getByRole("link", { name: /^Testmap: 2 of 2 defense rounds with an Operator, low sample/ });
     expect(card.textContent).toContain("Few Op rounds · open anyway");
     fireEvent.click(card);
-    expect(await screen.findByText("THEIR OPERATOR")).toBeTruthy();
-    expect(screen.getByText("COACH READOUT")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "A Main or A Site" })).toBeTruthy();
+    expect(screen.getByText("THE CALL · DEFENSE")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "THREE READS FOR THE IGL" })).toBeTruthy();
+    expect(screen.getByText("Past rounds, not a forecast.")).toBeTruthy();
+    expect(screen.queryByText("PREPARE")).toBeNull();
+    expect(document.querySelector(".oh-who-line .oh-reliability-tag")).toBeNull();
     expect(screen.getAllByText(/(Low|Medium|Solid) sample/).length).toBeGreaterThan(0);
   });
 
@@ -158,9 +183,10 @@ describe("Proposal 3 coach dashboard", () => {
     cleanup();
     window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
     renderDashboard();
-    await screen.findByText("THEIR OPERATOR");
+    await screen.findByRole("heading", { name: "A Main or A Site" });
     expect(screen.getByRole("link", { name: "IGL sheet" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Defensive setup|Replay overlay|Validation/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Defensive setup|Validation/i })).toBeNull();
+    expect(screen.getAllByRole("link", { name: "How we tested this" }).length).toBeGreaterThan(0);
 
     cleanup();
     window.history.replaceState(null, "", "/pilot");
@@ -169,26 +195,25 @@ describe("Proposal 3 coach dashboard", () => {
     expect(screen.queryByRole("link", { name: /Pilot/i })).toBeNull();
   });
 
-  it("leads the briefing with when the Op shows up and how its spots spread", async () => {
+  it("leads with the zone, keeps the carrier on one line and changes only the zone with the phase", async () => {
     window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
     renderDashboard();
-    expect(await screen.findByText("THEIR OPERATOR")).toBeTruthy();
-    expect(screen.getByText("WHEN")).toBeTruthy();
-    expect(screen.getByText(/Only on full buys:/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "A Main or A Site" })).toBeTruthy();
-    expect(screen.getByText("Splits evenly between A Main and A Site: 1 of 2 Op rounds each.")).toBeTruthy();
+    await screen.findByRole("heading", { level: 1, name: "A Main or A Site" });
+    expect(whoLine()).toBe("WHOD1 2/2Jettin the current roster");
+    expect(screen.getByText("Most seen at · tied, 1 of 2 rounds each")).toBeTruthy();
+    expect(screen.getByText("THE CALL · DEFENSE")).toBeTruthy();
+    expect(screen.getByText("Splits evenly between A Main and A Site.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "See the 1 round in A Main" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "See the 1 round in A Site" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "A Main 1, A Site 1 of 2 rounds" })).toBeTruthy();
     expect(screen.queryByText(/MAP BY MAP/)).toBeNull();
-    expect(screen.queryByText(/most recent of/)).toBeNull();
-    expect(screen.getByText("The Op never takes the first kill: 0 of 2")).toBeTruthy();
-    expect(screen.getAllByText(/Solid sample|Medium sample|Low sample/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "THREE READS FOR THE IGL" })).toBeTruthy();
 
+    expect(screen.queryByText(/Holds its 0–20 s spot until 40 s in/)).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "20–40 s" }));
-    expect(await screen.findByText("FROM 20 S IT IS")).toBeTruthy();
-    expect(screen.getByText(/Holds its 0–20 s spot until 40 s in/)).toBeTruthy();
+    expect(await screen.findByText(/Holds its 0–20 s spot until 40 s in/)).toBeTruthy();
     expect(window.location.search).toContain("phase=20-40s");
+    expect(whoLine()).toBe("WHOD1 2/2Jettin the current roster");
 
     expect(screen.getByText(/Low sample: fewer than 10 Operator rounds/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Current roster only" })).toBeNull();
@@ -214,11 +239,11 @@ describe("Proposal 3 coach dashboard", () => {
     });
     window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
     renderDashboard(withWarning(2));
-    expect(await screen.findByText("THEIR OPERATOR")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "A Main or A Site" })).toBeTruthy();
     expect(screen.queryByText(/Mixed major patches/)).toBeNull();
     expect(screen.queryByText(/Mixed rosters/)).toBeNull();
-    expect(screen.getByRole("img", { name: "First kill with the Op 0, carrier dies first 0, something else 2 of 2 rounds" })).toBeTruthy();
-    expect(screen.getByText("Something else")).toBeTruthy();
+    expect(screen.getByText(/The Op never takes the first kill: 0 of 2/)).toBeTruthy();
+    expect(screen.getByText(/Carrier dies first/)).toBeTruthy();
 
     cleanup();
     renderDashboard(withWarning(1));
@@ -327,8 +352,18 @@ describe("Proposal 3 coach dashboard", () => {
   });
 
   it("stores IGL notes locally when the development endpoint is unavailable", async () => {
+    const clipboard = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboard } });
     window.history.replaceState(null, "", "/igl-sheet?team=t-def&map=testmap");
     renderDashboard();
+    expect(await screen.findByText(/^Expect D1 on the Op$/)).toBeTruthy();
+    expect(screen.getAllByText("Not tested").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Copy as text" }));
+    await waitFor(() => expect(clipboard).toHaveBeenCalled());
+    expect(clipboard.mock.calls[0][0]).toMatch(/1\. Expect D1 on the Op — 2\/2 · 1 matches · On Jett 2/);
+    expect(clipboard.mock.calls[0][0]).toMatch(/2\. Most often opens at A Main or A Site — 1\/2 .* tied, same figure for each/);
+    expect(clipboard.mock.calls[0][0]).toMatch(/4\. After 40 s, most often at A Main or A Site — 1\/2/);
+    expect(screen.getByText("Holds its opening spot until 40 s")).toBeTruthy();
     expect(await screen.findByRole("textbox", { name: "SIGNAL" })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 900));
     expect(window.localStorage.getItem("ophunter-notes:t-def:testmap")).toBeNull();
@@ -349,13 +384,239 @@ describe("Proposal 3 coach dashboard", () => {
             header: { ...selected.combination.profile.header, operator_rounds: { ...selected.combination.profile.header.operator_rounds, count: 0 }, main_carrier: null },
           },
         };
-        return { ...selected, combination };
+        const document = { ...selected.document, rows: selected.document.rows.map((row) => ({ ...row, carrier: null })) };
+        return { document, combination };
       },
     };
     window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
     renderDashboard(source);
     expect(await screen.findByRole("heading", { name: "No Operator rounds in this sample" })).toBeTruthy();
-    expect(screen.queryByText("THEIR OPERATOR")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Expect .* on the Op$/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "THREE READS FOR THE IGL" })).toBeNull();
+    expect(screen.queryByText("Tends to repeat")).toBeNull();
+  });
+
+  it("uses base and roster reliability separately and hides the percentage below the test minimum", async () => {
+    const reliability: ReliabilityDocument = {
+      schema_version: 2,
+      maps: [],
+      constants: { minimum_training_rounds: 8 },
+      results: [validationRow("base", "repeats", 0.67), validationRow("roster", "not_shown", 0.52)],
+    };
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(fixtureSource(reliability));
+    await screen.findByText("only 2 Op rounds so far");
+    expect(whoLine()).toContain("D1 2/2");
+    expect(screen.queryByText("Tends to repeat")).toBeNull();
+    expect(screen.queryByText(/67%/)).toBeNull();
+
+    cleanup();
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap&roster=current");
+    renderDashboard(fixtureSource(reliability));
+    await screen.findByText("only 2 Op rounds so far");
+    expect(screen.queryByText("History only")).toBeNull();
+    expect(screen.queryByText(/52%/)).toBeNull();
+  });
+
+  it("lists tied carriers and the map-wide top Operator agents", async () => {
+    const source = fixtureSource(null, {
+      ...(map as MapDocument),
+      operator_agents: [
+        { agent: "jett", operator_rounds: 18, defense_rounds: 50, rate: 0.36 },
+        { agent: "chamber", operator_rounds: 12, defense_rounds: 50, rate: 0.24 },
+        { agent: "astra", operator_rounds: 8, defense_rounds: 50, rate: 0.16 },
+      ],
+    });
+    const baseGetProfile = source.getProfile;
+    source.getProfile = async (team, mapName, filters) => {
+      const selected = await baseGetProfile(team, mapName, filters);
+      const carrierName = selected.combination.profile.header.main_carrier!.name;
+      const rows = selected.document.rows.map((row, index) => ({ ...row, carrier: index === 0 ? carrierName : "D2" }));
+      return { ...selected, document: { ...selected.document, rows } };
+    };
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    expect(await screen.findByText("No fixed carrier")).toBeTruthy();
+    expect(whoLine()).toBe("WHONo fixed carrierD1 and D2 lead with 1/2 each");
+    expect(screen.getByText(/Jett, Chamber or Astra: the agents that carry the Op most on Testmap\./)).toBeTruthy();
+  });
+
+  it("keeps player names exactly as exported", async () => {
+    const base = fixtureSource();
+    const source: DataSource = {
+      ...base,
+      async getProfile(team, mapName, filters) {
+        const selected = await base.getProfile(team, mapName, filters);
+        const previous = selected.combination.profile.header.main_carrier!;
+        const carrier = { ...previous, name: "vexa" };
+        const header = { ...selected.combination.profile.header, main_carrier: carrier };
+        const combination = { ...selected.combination, profile: { ...selected.combination.profile, header } };
+        const rows = selected.document.rows.map((row) => ({ ...row, carrier: "vexa" }));
+        return { ...selected, document: { ...selected.document, rows }, combination };
+      },
+    };
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    expect((await screen.findByText("vexa")).className).toBe("oh-who-name");
+    expect(screen.queryByText("Vexa")).toBeNull();
+  });
+
+  it("warns when the carrier is outside the dated roster and when roster data is unavailable", async () => {
+    const base = fixtureSource();
+    const source: DataSource = {
+      ...base,
+      async getProfile(team, mapName, filters) {
+        const selected = await base.getProfile(team, mapName, filters);
+        const currentKey = "roster=current&period=all&patch=all";
+        const currentProfile = {
+          ...selected.combination.profile,
+          header: {
+            ...selected.combination.profile.header,
+            filters: {
+              ...selected.combination.profile.header.filters,
+              roster: { player_ids: ["someone-else"], names: ["Someone Else"], as_of: "2026-03-01", min_players: 5 },
+            },
+          },
+        };
+        const currentCombination = { ...selected.combination, profile: currentProfile };
+        return {
+          ...selected,
+          document: {
+            ...selected.document,
+            current_roster_date: "2026-03-01",
+            combinations: { ...selected.document.combinations, [currentKey]: currentCombination },
+          },
+        };
+      },
+    };
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    await screen.findByText("not in the current roster");
+    expect(whoLine()).toBe("WHOD1 2/2Jettnot in the current roster");
+
+    cleanup();
+    window.history.replaceState(null, "", "/igl-sheet?team=t-def&map=testmap");
+    renderDashboard(source);
+    expect(await screen.findByText("Past carrier: D1, not in the current roster")).toBeTruthy();
+    expect(screen.getByText("MAIN CARRIER").parentElement?.textContent).toBe("MAIN CARRIERD1not in the current roster");
+
+    cleanup();
+    const noRoster: DataSource = {
+      ...base,
+      async getProfile(team, mapName, filters) {
+        const selected = await base.getProfile(team, mapName, filters);
+        const combinations = Object.fromEntries(Object.entries(selected.document.combinations).filter(([key]) => !key.startsWith("roster=current&")));
+        return { ...selected, document: { ...selected.document, combinations, current_roster_date: null } };
+      },
+    };
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(noRoster);
+    await screen.findByRole("heading", { name: "A Main or A Site" });
+    expect(screen.queryByText(/in the current roster/)).toBeNull();
+  });
+
+  it("says when an opening repeats one zone and keeps the level separate from reliability", async () => {
+    const base = fixtureSource();
+    const source: DataSource = {
+      ...base,
+      async getProfile(team, mapName, filters) {
+        const selected = await base.getProfile(team, mapName, filters);
+        const profile = selected.combination.profile;
+        const firstPhase = profile.opening[0];
+        const topZone = firstPhase.zones[0];
+        const repeatedZone = { ...topZone, share: { ...topZone.share, count: 2, total: 2 } };
+        const updatedProfile = {
+          ...profile,
+          opening: profile.opening.map((phase, index) => index === 0 ? { ...phase, zones: [repeatedZone] } : phase),
+        };
+        const document = { ...selected.document, rows: selected.document.rows.map((row) => ({ ...row, opening_zone: "A Main" })) };
+        return {
+          ...selected,
+          document,
+          combination: {
+            ...selected.combination,
+            profile: updatedProfile,
+            positions: selected.combination.positions.map((position) => position.phase === "0-20s" ? { ...position, zone: "A Main" } : position),
+          },
+        };
+      },
+    };
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    expect(await screen.findByRole("heading", { level: 1, name: "A Main" })).toBeTruthy();
+    expect(screen.getByText("Always seen at · 2 of 2 rounds")).toBeTruthy();
+    expect(screen.getAllByText("Not tested").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Low sample|Medium sample|Solid sample/).length).toBeGreaterThan(0);
+  });
+
+  it("says when a phase has no recorded position and keeps the carrier line", async () => {
+    const base = fixtureSource();
+    const source: DataSource = {
+      ...base,
+      async getProfile(team, mapName, filters) {
+        const selected = await base.getProfile(team, mapName, filters);
+        const profile = { ...selected.combination.profile, opening: selected.combination.profile.opening.map((phase, index) => index === 0 ? { ...phase, zones: [] } : phase) };
+        return { ...selected, combination: { ...selected.combination, profile, positions: selected.combination.positions.filter((position) => position.phase !== "0-20s") } };
+      },
+    };
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    renderDashboard(source);
+    expect(await screen.findByRole("heading", { level: 1, name: "No position data" })).toBeTruthy();
+    expect(screen.getByText("No Operator position was recorded in this phase.")).toBeTruthy();
+    expect(document.querySelector(".oh-call-label")).toBeNull();
+    expect(whoLine()).toContain("D1 2/2");
+  });
+
+  it("keeps method accessible without an opponent and treats old exports as untested", async () => {
+    window.history.replaceState(null, "", "/method");
+    renderDashboard(fixtureSource());
+    expect(await screen.findByRole("heading", { name: "How we tested this" })).toBeTruthy();
+    expect(document.querySelector(".oh-method-untested")?.textContent).toContain("Not tested: Most frequent past carrier · Most common opening zone · 0–20 s");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Method" })).toBeNull();
+    expect(screen.getAllByRole("link", { name: "How we tested this" })[0].tabIndex).toBe(0);
+
+    cleanup();
+    window.history.replaceState(null, "", "/briefing?team=t-def&map=testmap");
+    const legacyMap = { ...(map as MapDocument) };
+    delete legacyMap.operator_agents;
+    renderDashboard(fixtureSource(null, legacyMap));
+    await screen.findByRole("heading", { name: "A Main or A Site" });
+    expect(screen.queryByText(/At map start/)).toBeNull();
+    expect(screen.getAllByText("Not tested").length).toBeGreaterThan(0);
+  });
+
+  it("shows one base row per tested reading and adds roster and agent comparisons for the carrier", async () => {
+    const baseCarrier = {
+      ...validationRow("base", "repeats", 0.67),
+      agent_reference_value: 0.72,
+      agent_difference: -0.2,
+      agent_ci95: [-0.3, -0.1] as [number, number],
+    };
+    const rosterCarrier = validationRow("roster", "not_shown", 0.52);
+    const fullBuy = { ...validationRow("base", "insufficient", 0.2), metric: "economy.type.full" };
+    const recentFullBuy = { ...validationRow("recent", "repeats", 0.9), metric: "economy.type.full" };
+    const reliability: ReliabilityDocument = {
+      schema_version: 2,
+      maps: [],
+      constants: { minimum_training_rounds: 8 },
+      results: [baseCarrier, rosterCarrier, fullBuy, recentFullBuy],
+    };
+    window.history.replaceState(null, "", "/method");
+    renderDashboard(fixtureSource(reliability));
+    await screen.findByRole("heading", { name: "How we tested this" });
+    const rows = document.querySelectorAll(".oh-method-table tbody tr");
+    expect(rows).toHaveLength(2);
+    const carrierRow = screen.getByRole("row", { name: /Most frequent past carrier/ });
+    expect(within(carrierRow).getByText(/Improved reference: 67% vs 40%/)).toBeTruthy();
+    const carrierText = carrierRow.textContent ?? "";
+    expect(within(carrierRow).getAllByText("Tends to repeat")).toHaveLength(2);
+    expect(carrierText).toContain("Current roster:");
+    expect(carrierText).toContain("History only");
+    expect(carrierText).toContain("No consistent improvement: 52% vs 40%.");
+    expect(carrierText).toContain("Agent rule:");
+    expect(carrierText).toContain("Improved reference: 72% vs 40%.");
+    expect(carrierText).toContain("24 teams · 40 team-map samples · 160 later Op rounds");
   });
 
   it("shows missing-profile and catalogue loading/error states", async () => {

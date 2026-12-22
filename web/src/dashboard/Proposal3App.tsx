@@ -2,13 +2,15 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import type { KeyboardEvent, ReactNode } from "react";
 import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router";
 import { dataSource } from "../data/source";
-import { combinationRows, mapCrop, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneSpread, zonesWithOther } from "../data/insights";
+import { combinationRows, mapCrop, phaseRows, recencyByMap, recentHalf, spotList, sumRecency, zoneCall, zonesWithOther } from "../data/insights";
 import type { MapRecency, PhaseRound, Spot, SpotList } from "../data/insights";
 import type { RecencyMetric } from "../data/insights";
 import { loadNotes, saveNotes } from "../data/notes";
 import { filterOpponents, monthsSince, opponentOptions, STALE_MONTHS } from "../data/opponents";
 import type { OpponentOption } from "../data/opponents";
-import type { CoachNotes, DataSource, MapDocument, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
+import { agentRuleLabel, carrierCall, carrierPhrase, carrierTies, formatPercent, labelForVerdict, readingReliability, rosterStatus } from "../data/reliability";
+import type { CarrierCall, ReliabilityLabel, ReadingKey } from "../data/reliability";
+import type { Carrier, CoachNotes, DataSource, MapDocument, PeriodFilter, PatchFilter, Profile, ProfileFilters, ProfilePosition, ReliabilityDocument, ReliabilityRow, Replay, RoundRow, RosterFilter, SelectedProfile, Share, TeamSummary } from "../data/types";
 import { combinationKey, replayRoundKey, replayRoundKeys } from "../data/types";
 import { DashboardReplayPlayer } from "./components/DashboardReplayPlayer";
 import { useMinimapBounds } from "./components/useMinimapBounds";
@@ -25,6 +27,7 @@ type ProfileState =
 
 interface DashboardContextValue {
   source: DataSource;
+  reliability: ReliabilityDocument | null;
   teams: TeamSummary[];
   maps: string[];
   teamId: string;
@@ -47,6 +50,7 @@ const DashboardContext = createContext<DashboardContextValue | null>(null);
 const alphabetical = new Intl.Collator("en", { sensitivity: "base" });
 const phaseLabels: Record<string, string> = { "0-20s": "0–20 s", "20-40s": "20–40 s", "40s-plant": "40 s → plant", "post-plant": "After plant" };
 const resultLabels: Record<string, string> = { operator_kill: "Op first kill", carrier_dies_first: "Carrier dies first", other: "Other first kill" };
+const buyLabels: Record<string, string> = { full: "full buys", force: "force", eco: "eco", pistol: "pistol" };
 
 function useDashboard(): DashboardContextValue {
   const value = useContext(DashboardContext);
@@ -60,6 +64,7 @@ export function Proposal3App({ source = dataSource }: { source?: DataSource }) {
     <Route element={<DashboardLayout source={source} />}>
       <Route index element={<LandingPage />} />
       <Route path="briefing" element={<BriefingPage />} />
+      <Route path="method" element={<MethodPage />} />
       <Route path="positions" element={<PositionsPage />} />
       <Route path="first-contact" element={<FirstContactPage />} />
       <Route path="economy" element={<EconomyPage />} />
@@ -77,6 +82,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
   const location = useLocation();
   const onLanding = location.pathname === "/";
   const [teams, setTeams] = useState<TeamSummary[]>([]);
+  const [reliability, setReliability] = useState<ReliabilityDocument | null>(null);
   const [catalog, setCatalog] = useState<"loading" | "ready" | "error">("loading");
   const [profileState, setProfileState] = useState<ProfileState>({ kind: "idle" });
   const [retry, setRetry] = useState(0);
@@ -96,6 +102,16 @@ function DashboardLayout({ source }: { source: DataSource }) {
     source.getTeams().then((items) => {
       if (active) { setTeams(items); setCatalog("ready"); }
     }).catch(() => { if (active) setCatalog("error"); });
+    return () => { active = false; };
+  }, [retry, source]);
+
+  useEffect(() => {
+    let active = true;
+    source.getReliability().then((result) => {
+      if (active) setReliability(result);
+    }).catch(() => {
+      if (active) setReliability(null);
+    });
     return () => { active = false; };
   }, [retry, source]);
 
@@ -140,8 +156,9 @@ function DashboardLayout({ source }: { source: DataSource }) {
     if (pattern) next.set("pattern", pattern);
     navigate({ pathname: "/rounds", search: next.toString() ? `?${next}` : "" });
   }, [navigate, query]);
-  const value: DashboardContextValue = { source, teams, maps, teamId, mapName: activeMap, roster, period, patch, profileFilters, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
+  const value: DashboardContextValue = { source, reliability, teams, maps, teamId, mapName: activeMap, roster, period, patch, profileFilters, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
   const sectionsLocked = onLanding && !(teamId && mapName);
+  const isMethod = location.pathname === "/method";
   return <DashboardContext.Provider value={value}>
     <div className="oh-app">
       <header className="oh-header">
@@ -157,10 +174,10 @@ function DashboardLayout({ source }: { source: DataSource }) {
       <main className="oh-main" id="main-content">
         {catalog === "loading" && <StateMessage title="Loading scouting data" message="Reading the local export…" />}
         {catalog === "error" && <StateMessage title="Export unavailable" message="Could not load the exported opponent catalogue." error onRetry={() => setRetry((value) => value + 1)} />}
-        {catalog === "ready" && teams.length === 0 && <StateMessage title="No profiles exported" message="Create a local export, then reload this page." />}
-        {catalog === "ready" && teams.length > 0 && <Outlet />}
+        {catalog === "ready" && teams.length === 0 && !isMethod && <StateMessage title="No profiles exported" message="Create a local export, then reload this page." />}
+        {catalog === "ready" && (teams.length > 0 || isMethod) && <Outlet />}
       </main>
-      <footer className="oh-footer">Free, non-commercial fan project · Not endorsed by Riot Games, Cloud9, or GRID</footer>
+      <footer className="oh-footer">Free, non-commercial fan project · Not endorsed by Riot Games, Cloud9, or GRID · <Link to={href("/method")}>How we tested this</Link></footer>
     </div>
   </DashboardContext.Provider>;
 }
@@ -332,12 +349,12 @@ function MapByMap({ rows, metric, compact = false, positions, positionRows }: { 
   </section>;
 }
 
-const heroCopy: Record<string, { lead: string; verb: string; unit: string }> = {
-  "0-20s": { lead: "THEIR OPERATOR", verb: "OPENS", unit: "Op rounds" },
-  "20-40s": { lead: "FROM 20 S IT IS", verb: "MOST OFTEN AT", unit: "rounds with the carrier alive" },
-  "40s-plant": { lead: "LATE IN THE ROUND IT", verb: "FALLS BACK TO", unit: "rounds with the carrier alive" },
+const positionReadingByPhase: Record<string, ReadingKey> = {
+  "0-20s": "position:0-20s",
+  "20-40s": "position:20-40s",
+  "40s-plant": "position:40s-plant",
+  "post-plant": "position:post-plant",
 };
-const buyLabels: Record<string, string> = { full: "full buys", force: "force", eco: "eco", pistol: "pistol" };
 
 function listWords(words: string[]): string {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`;
@@ -347,51 +364,109 @@ function Fraction({ share }: { share: Share | null | undefined }) {
   return share ? <strong className="oh-fraction">{share.count}<small>/{share.total}</small></strong> : <strong className="oh-fraction">—</strong>;
 }
 
+function ReliabilityTag({ label }: { label: ReliabilityLabel }) {
+  const symbol = label === "Tends to repeat" ? "↻" : label === "History only" ? "◷" : label === "Not enough teams to test" ? "!" : "?";
+  const tone = label === "Tends to repeat" ? "repeat" : label === "History only" ? "history" : label === "Not enough teams to test" ? "insufficient" : "untested";
+  return <span className={`oh-reliability-tag is-${tone}`}><span aria-hidden="true">{symbol}</span>{label}</span>;
+}
+
+function ReadCard({ label, tone, href, sample, phrase, bars }: { label: string; tone: string; href: string; sample?: Share | null; phrase: string; bars: ReactNode }) {
+  return <article className={`oh-read-card is-${tone}`}>
+    <div className="oh-read-card-head"><span>{label}</span><Link to={href}>Open details →</Link></div>
+    <Link className="oh-read-summary" to={href}>{phrase}</Link>
+    <div className="oh-read-bars">{bars}</div>
+    {sample && <p className="oh-read-meta">{sample.count}/{sample.total} rounds · {sample.matches} matches</p>}
+  </article>;
+}
+
+function ReadRow({ label, share, bar = false, color = "op", swatch }: { label: string; share: Share | null | undefined; bar?: boolean; color?: string; swatch?: string }) {
+  const { href } = useDashboard();
+  return <MetricLink className="oh-read-row" href={shareEvidenceHref(share, href)}>
+    <span className="oh-read-row-label">{swatch && <i className={`oh-read-swatch is-${swatch}`} />}{label}</span>
+    <strong>{share ? `${share.count}/${share.total}` : "—"}</strong>
+    {bar && <ShareBar share={share} color={color} />}
+  </MetricLink>;
+}
+
+/** Where the Operator was in one phase: every recorded round when the positions match the profile, its top zones otherwise. */
+function phaseReading(selected: SelectedProfile, phase: Profile["opening"][number] | undefined, defenseRows: RoundRow[]) {
+  const zones = phase?.zones ?? [];
+  const data = phase ? phaseRows(selected.document.rows, selected.combination.positions, phase.phase) : [];
+  const keys = new Set(defenseRows.map((row) => `${row.game_id}:${row.number}`));
+  const points = data.filter((item) => keys.has(`${item.row.game_id}:${item.row.number}`));
+  const spots = zones.length && points.length === zones[0].share.total ? spotList(points) : null;
+  return { data, spots, call: zoneCall(zones, spots) };
+}
+
+function WhoLine({ call, carrier, roster, href, label }: { call: CarrierCall; carrier: Carrier | null; roster: ReturnType<typeof rosterStatus>["kind"]; href?: string; label: ReliabilityLabel }) {
+  const figure = <MetricLink href={href}><strong className="oh-fraction">{call.count}<small>/{call.total}</small></strong></MetricLink>;
+  const names = call.names.map((name, index) => <span key={name}>{index === 0 ? "" : index === call.names.length - 1 ? " and " : ", "}<strong className="oh-who-name">{name}</strong></span>);
+  const single = call.names.length === 1;
+  const agents = call.shared ? [] : carrier?.agents ?? [];
+  return <div className="oh-when-line oh-who-line">
+    <span className="oh-when-label">WHO</span>
+    {call.shared && <span>{call.names.length ? "No fixed carrier" : "No carrier identified"}</span>}
+    {call.names.length > 0 && <span>{names}{call.shared ? (single ? " leads with " : " lead with ") : " "}{figure}{single ? "" : " each"}</span>}
+    {agents.length > 0 && <span>{agents.length === 1 ? mapLabel(agents[0].name) : agents.map((item) => `${mapLabel(item.name)} ${item.share.count}`).join(", ")}</span>}
+    {call.kind === "small-sample" && <span className="oh-when-muted">only {call.total} Op {call.total === 1 ? "round" : "rounds"} so far</span>}
+    {!call.shared && roster !== "unavailable" && <span className="oh-when-muted">{roster === "current" ? "in the current roster" : "not in the current roster"}</span>}
+    {call.showTag && <ReliabilityTag label={label} />}
+  </div>;
+}
+
 function BriefingPage() {
-  const { href, search, updateQueries } = useDashboard();
+  const { href, search, updateQueries, reliability, roster } = useDashboard();
   return <ProfileGate>{(selected, map) => {
     const { profile } = selected.combination;
     const { header } = profile;
+    const rows = selected.document.rows;
+    const defenseRows = combinationRows(rows, selected.combination.evidence["header.operator_rounds"]);
+    const carrier = header.main_carrier;
+    const carrierSummary = carrierTies(defenseRows, carrier);
+    const currentRoster = rosterStatus(selected.document, carrier);
+    const who = carrierCall({
+      operatorRounds: header.operator_rounds.count,
+      minimumTrainingRounds: reliability?.constants.minimum_training_rounds,
+      carrier: carrierSummary,
+      roster: currentRoster,
+    });
+    if (who.kind === "none") {
+      return <div className="oh-page oh-briefing-page"><SampleStrip selected={selected} /><SampleWarning selected={selected} />
+        <StateMessage title="No Operator rounds in this sample" message="There are no defensive rounds with the Operator for this roster and map, so no Operator patterns can be reported." />
+      </div>;
+    }
     const phaseName = search.get("phase") ?? "0-20s";
     const phase = profile.opening.find((item) => item.phase === phaseName) ?? profile.opening[0];
     const zone = phase?.zones[0];
     const share = zone?.share ?? null;
-    const copy = heroCopy[phase?.phase ?? "0-20s"] ?? heroCopy["0-20s"];
-    const rows = selected.document.rows;
-    const opRows = combinationRows(rows, selected.combination.evidence["header.operator_rounds"]);
-    const phaseData = phase ? phaseRows(rows, selected.combination.positions, phase.phase) : [];
-    const spread = phase && share ? zoneSpread(opRows, phaseData, share.total) : null;
-    const topCount = phase?.zones.reduce((sum, item) => sum + item.share.count, 0) ?? 0;
-    const leaders = phase && zone ? phase.zones.filter((item) => item.share.count === zone.share.count) : [];
+    const { data: phaseData, spots, call } = phaseReading(selected, phase, defenseRows);
+    const spreadParts = spots ? spotParts(spots) : share ? zonesWithOther(phase?.zones ?? [], share.total).map((item) => ({ name: item.name, count: item.count, other: Boolean(item.other) })) : [];
+    const mapZones = spots ? spots.spots.filter((spot) => !spot.group || spot.tiedForFirst).flatMap((spot) => spot.zones.map((name) => phase?.zones.find((item) => item.name === name) ?? { name, share: makeShare(spot.each, spots.total, header.level), outside_site: map.callouts.find((point) => point.name === name)?.outside_site ?? false })) : phase?.zones ?? [];
+    const mapCount = mapZones.reduce((sum, item) => sum + item.share.count, 0);
+    const leaders = call && call.kind !== "many" ? call.names.flatMap((name) => phase?.zones.filter((item) => item.name === name) ?? []) : [];
     const tied = leaders.length > 1;
-    const leaderNames = leaders.map((item) => item.name);
-    const recent = phase ? recentHalf(sumRecency(leaders.map((item) => recencyByMap(opRows, phase.phase === "0-20s"
+    const recent = phase && leaders.length ? recentHalf(sumRecency(leaders.map((item) => recencyByMap(defenseRows, phase.phase === "0-20s"
       ? { kind: "opening", zone: item.name, share: item.share }
       : { kind: "phase", phase: phase.phase, zone: item.name, share: item.share }, phaseData)))) : null;
-    const headline = tied ? listWords(leaderNames) : zone?.name;
     const holds = profile.opening.find((item) => item.phase === "20-40s")?.holds_opening_zone ?? null;
     const phases = ["0-20s", "20-40s", "40s-plant"].filter((value) => profile.opening.some((item) => item.phase === value));
-    const opening = profile.opening[0];
-    const outside = opening?.outside_site;
+    const fk = profile.first_kill;
+    const phaseReliability = readingReliability(reliability, positionReadingByPhase[phase?.phase ?? "0-20s"], roster);
+    const mapAgents = map.operator_agents?.slice(0, 3) ?? [];
     const fullBuy = profile.economy.by_round_type.find((item) => item.name === "full");
     const otherBuys = profile.economy.by_round_type.filter((item) => item.name !== "full");
     const otherWithOp = otherBuys.reduce((sum, item) => sum + item.share.count, 0);
     const otherTotal = otherBuys.reduce((sum, item) => sum + item.share.total, 0);
     const onlyFullBuys = Boolean(fullBuy?.share.count) && otherWithOp === 0;
     const keptAlways = profile.economy.has_it_next_round.total > 0 && profile.economy.has_it_next_round.count === profile.economy.has_it_next_round.total;
-    const fk = profile.first_kill;
-    const opKeys = new Set(opRows.map((row) => `${row.game_id}:${row.number}`));
-    const phasePoints = phaseData.filter((item) => opKeys.has(`${item.row.game_id}:${item.row.number}`));
-    const spots = share && phasePoints.length === share.total ? spotList(phasePoints) : null;
-    const spreadParts = spots ? spotParts(spots) : share ? zonesWithOther(phase?.zones ?? [], share.total).map((item) => ({ name: item.name, count: item.count, other: Boolean(item.other) })) : [];
-    const mapZones = spots ? spots.spots.filter((spot) => !spot.group).map((spot) => phase?.zones.find((item) => item.name === spot.key) ?? { name: spot.key, share: makeShare(spot.count, spots.total, header.level), outside_site: map.callouts.find((point) => point.name === spot.key)?.outside_site ?? false }) : phase?.zones ?? [];
-    const mapCount = mapZones.reduce((sum, item) => sum + item.share.count, 0);
+    const outside = profile.opening[0]?.outside_site ?? null;
+    const fullPhrase = onlyFullBuys ? `Only on full buys${keptAlways ? ", and kept when it survives" : ""}` : fullBuy ? `Operator on ${fullBuy.share.count} of ${fullBuy.share.total} full buys` : "No full-buy sample";
     return <div className="oh-page oh-briefing-page">
       <SampleStrip selected={selected} />
       <SampleWarning selected={selected} />
-      {header.operator_rounds.count === 0 ? <StateMessage title="No Operator rounds in this sample" message="There are no defensive rounds with the Operator for this roster and map, so no Operator patterns can be reported." /> : <>
       <div className="oh-call-layout">
-        <section className="oh-call-card"><div className="oh-call-top"><p className="oh-kicker">THE CALL · DEFENSE</p><SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases.map((value) => ({ value, label: phaseLabels[value] ?? value }))} onChange={(value) => updateQueries({ phase: value, spot: "" })} /></div>
+        <section className="oh-call-card">
+          <div className="oh-call-top"><p className="oh-kicker">THE CALL · DEFENSE</p><SegmentedControl label="Round phase" value={phase?.phase ?? "0-20s"} options={phases.map((value) => ({ value, label: phaseLabels[value] ?? value }))} onChange={(value) => updateQueries({ phase: value, spot: "" })} /></div>
           <div className="oh-when-line">
             <span className="oh-when-label">WHEN</span>
             <span>Op in <Fraction share={header.operator_rounds} /> defense rounds</span>
@@ -400,38 +475,136 @@ function BriefingPage() {
               ? <span className="oh-when-muted">Never on {listWords(otherBuys.map((item) => buyLabels[item.name] ?? item.name))}</span>
               : otherBuys.filter((item) => item.share.count > 0).map((item) => <span key={item.name}>On {buyLabels[item.name] ?? item.name}: <Fraction share={item.share} /></span>))}
           </div>
-          <p className="oh-call-label">{copy.lead} <strong>{copy.verb}</strong></p>
-          <h2 className={`oh-zone-hero${(headline?.length ?? 0) > 12 ? " is-long" : ""}`}>{headline ?? "NO POSITION DATA"}</h2>
-          {zone && share ? <>
-            <p className="oh-call-summary">{spread && spread.zones === 1 ? `Always ${zone.name}: ${share.count} of ${share.total} ${copy.unit}.`
-              : spread && tied && spread.zones === leaders.length ? `Splits evenly between ${leaderNames.join(" and ")}: ${share.count} of ${share.total} ${copy.unit} each.`
-                : spread ? `Spreads over ${spread.zones} zones. ${tied ? `${leaderNames.join(" and ")} tie as the most common: ${share.count} of ${share.total} ${copy.unit} each.` : `${zone.name} is the most common: ${share.count} of ${share.total} ${copy.unit}.`}`
-                  : `Its top ${phase!.zones.length} spots cover ${topCount} of ${share.total} ${copy.unit}.`}</p>
+          <WhoLine call={who} carrier={carrier} roster={currentRoster.kind} href={carrier ? shareEvidenceHref(carrier.share, href) : undefined} label={readingReliability(reliability, "carrier", roster).label} />
+          {call && <div className="oh-call-label"><span>{call.eyebrow}</span><ReliabilityTag label={phaseReliability.label} /></div>}
+          <h1 className={`oh-zone-hero${call && call.headline.length > 12 ? " is-long" : ""}`}>{call?.headline ?? "No position data"}</h1>
+          {call && share ? <>
+            {call.note && <p className="oh-call-summary">{call.note}</p>}
             <ZoneSpreadBar parts={spreadParts} total={share.total} />
-            {recent && <p className="oh-call-note"><strong>{recent.count} of the {recent.total}</strong>{tied ? ` rounds in ${listWords(leaderNames)}` : ""} come from the {recent.recentMatches} most recent of {recent.matches} matches. <Link to={href("/positions", { phase: phase!.phase })}>See match by match →</Link></p>}
-            {phase!.phase === "20-40s" && holds && <p className="oh-call-note">Holds its 0–20 s spot until 40 s in <MetricLink href={shareEvidenceHref(holds, href)}><Fraction share={holds} /></MetricLink> rounds.</p>}
+            {recent && <p className="oh-call-note"><strong>{recent.count} of the {recent.total}</strong>{tied ? ` rounds in ${listWords(call.names)}` : ""} come from the {recent.recentMatches} most recent of {recent.matches} matches. <Link to={href("/positions", { phase: phase!.phase })}>See match by match →</Link></p>}
+            {phase?.phase === "20-40s" && holds && <p className="oh-call-note">Holds its 0–20 s spot until 40 s in <MetricLink href={shareEvidenceHref(holds, href)}><Fraction share={holds} /></MetricLink> rounds.</p>}
+            <div className="oh-call-actions"><Link className="oh-button oh-button-primary" to={href("/positions", { phase: phase?.phase })}>Open the map →</Link>
+              {leaders.map((item) => <Link key={item.name} className="oh-button" to={href("/rounds", { pattern: item.share.pattern, round: undefined })}>See the {item.share.count} {item.share.count === 1 ? "round" : "rounds"}{tied ? ` in ${item.name}` : ""}</Link>)}
+            </div>
           </> : <p className="oh-call-summary">No Operator position was recorded in this phase.</p>}
-          <div className="oh-call-actions"><Link className="oh-button oh-button-primary" to={href("/positions", { phase: phase?.phase })}>Open the map →</Link>{tied ? leaders.map((item) => <Link key={item.name} className="oh-button" to={href("/rounds", { pattern: item.share.pattern, round: undefined })}>See the {item.share.count} {item.share.count === 1 ? "round" : "rounds"} in {item.name}</Link>)
-            : <Link className="oh-button" to={href("/rounds", { pattern: share?.pattern, round: undefined })}>See the {share?.count ?? 0} {share?.count === 1 ? "round" : "rounds"}</Link>}</div>
         </section>
-        <TacticalMap map={map} zones={mapZones} selected={tied ? leaderNames : zone?.name} title={`${mapLabel(map.map_name)} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} footnote={share && mapCount < share.total ? `Not on the map: ${share.total - mapCount} of ${share.total} rounds, in smaller or tied zones` : undefined} />
+        <TacticalMap map={map} zones={mapZones} selected={call?.names} title={`${mapLabel(map.map_name)} · ${phaseLabels[phase?.phase ?? "0-20s"]}`} footnote={share && mapCount < share.total ? `Not on the map: ${share.total - mapCount} of ${share.total} rounds, in smaller or tied zones` : undefined} />
       </div>
-      <section className="oh-reads"><div className="oh-section-head"><div><p className="oh-kicker">COACH READOUT</p><h2>THREE READS FOR THE IGL</h2></div><span>Every figure is rounds/total. Click one to see its rounds.</span></div><div className="oh-read-grid">
+      <p className="oh-call-confirm">{mapAgents.length > 0 && <><strong>At map start</strong>, check who is on {listWords(mapAgents.map((item) => mapLabel(item.agent)))}: the agents that carry the Op most on {mapLabel(map.map_name)}. </>}<Link className="oh-method-link" to={href("/method")}>How we tested this</Link></p>
+      <section className="oh-reads"><div className="oh-section-head"><div><p className="oh-kicker">COACH READOUT</p><h2>THREE READS FOR THE IGL</h2></div><span>Past rounds, not a forecast.</span></div><div className="oh-read-grid">
         <ReadCard label="POSITION" tone="position" href={href("/positions")} sample={outside}
-          phrase={outside ? (outside.count * 2 >= outside.total ? `Opens outside the site in ${outside.count} of ${outside.total}` : `Opens on site or behind in ${outside.total - outside.count} of ${outside.total}`) : "No opening position pattern"}
+          phrase={outside ? (outside.count * 2 >= outside.total ? `Op opens outside the site in ${outside.count} of ${outside.total}` : `Op opens on site or behind in ${outside.total - outside.count} of ${outside.total}`) : "No opening position pattern"}
           bars={<><ReadRow label="Outside the site, 0–20 s" share={outside} bar /><ReadRow label="Holds its opening spot to 40 s" share={holds} bar /></>} />
         <ReadCard label="FIRST CONTACT" tone="first" href={href("/first-contact")} sample={fk.operator_kill}
           phrase={fk.operator_kill.count ? `The Op takes the first kill in ${fk.operator_kill.count} of ${fk.operator_kill.total}` : `The Op never takes the first kill: 0 of ${fk.operator_kill.total}`}
-          bars={<><div className="oh-read-stack" role="img" aria-label={`First kill with the Op ${fk.operator_kill.count}, carrier dies first ${fk.carrier_dies_first.count}, something else ${fk.other.count} of ${fk.operator_kill.total} rounds`}><span className="is-op" style={{ flex: fk.operator_kill.count }} /><span className="is-blue" style={{ flex: fk.carrier_dies_first.count }} /><span className="is-other" style={{ flex: fk.other.count }} /></div>
+          bars={<><div className="oh-stacked-bar" role="img" aria-label={`First kill with the Op ${fk.operator_kill.count}, carrier dies first ${fk.carrier_dies_first.count}, something else ${fk.other.count} of ${fk.operator_kill.total} rounds`}><span className="is-op" style={{ flex: fk.operator_kill.count }} /><span className="is-blue" style={{ flex: fk.carrier_dies_first.count }} /><span className="is-other" style={{ flex: fk.other.count }} /></div>
             <ReadRow label="First kill with the Op" share={fk.operator_kill} swatch="op" /><ReadRow label="Carrier dies first" share={fk.carrier_dies_first} swatch="blue" /><ReadRow label="Something else" share={fk.other} swatch="other" /></>} />
         <ReadCard label="ECONOMY" tone="economy" href={href("/economy")} sample={fullBuy?.share}
-          phrase={onlyFullBuys ? `Only on full buys${keptAlways ? ", and kept when it survives" : ""}` : fullBuy ? `Operator on ${fullBuy.share.count} of ${fullBuy.share.total} full buys` : "No full-buy sample"}
-          bars={<><ReadRow label="Full-buy rounds with an Op" share={fullBuy?.share} bar color="gold" />{otherBuys.length > 0 && <ReadRow label={`${mapLabel(listWords(otherBuys.map((item) => buyLabels[item.name] ?? item.name)))} with an Op`} share={makeShare(otherWithOp, otherTotal, header.level)} />}<ReadRow label="Ends the round with it" share={profile.economy.ends_with_operator} /><ReadRow label="Still has it next round" share={profile.economy.has_it_next_round} /></>} />
+          phrase={fullPhrase}
+          bars={<><ReadRow label="Full-buy rounds with an Op" share={fullBuy?.share} bar color="gold" />{otherBuys.length > 0 && <ReadRow label={`${listWords(otherBuys.map((item) => buyLabels[item.name] ?? item.name))} with an Op`} share={makeShare(otherWithOp, otherTotal, header.level)} />}<ReadRow label="Ends the round with it" share={profile.economy.ends_with_operator} /><ReadRow label="Still has it next round" share={profile.economy.has_it_next_round} /></>} />
       </div></section>
       {profile.economy.could_afford_not_carried_deduction && profile.economy.could_afford_not_carried_deduction.count > 0 && <DeductionNote share={profile.economy.could_afford_not_carried_deduction}>They could afford an Op and did not carry one in <strong>{profile.economy.could_afford_not_carried_deduction.count}/{profile.economy.could_afford_not_carried_deduction.total}</strong> eligible rounds.</DeductionNote>}
-      </>}
     </div>;
   }}</ProfileGate>;
+}
+
+const methodReadings: Array<{ title: string; metric: string | null }> = [
+  { title: "Most frequent past carrier", metric: "carrier" },
+  { title: "Most common opening zone · 0–20 s", metric: "opening.0-20s.zone" },
+  { title: "Position · 20–40 s", metric: null },
+  { title: "Position · 40 s to plant", metric: null },
+  { title: "Position · after plant", metric: null },
+  { title: "Outside the site · 0–20 s", metric: "opening.0-20s.outside_site" },
+  { title: "Keeps opening position to 40 s", metric: "opening.20-40s.holds" },
+  { title: "Operator on full buys", metric: "economy.type.full" },
+  { title: "Operator on force buys", metric: "economy.type.force" },
+  { title: "Operator gets first kill", metric: "first_kill.operator_kill" },
+  { title: "Carrier dies first", metric: "first_kill.carrier_dies_first" },
+  { title: "Keeps Operator next round", metric: "economy.next_round" },
+  { title: "Afforded but not carried · deduction", metric: null },
+];
+
+function methodOutcome(row: ReliabilityRow | null): string {
+  if (!row) return "No result included.";
+  if (row.verdict === "insufficient") return "Comparison unavailable.";
+  if (row.kind === "choice" && row.team_value != null && row.reference_value != null) {
+    const comparison = row.verdict === "repeats" ? "Improved reference" : "No consistent improvement";
+    return `${comparison}: ${formatPercent(row.team_value)} vs ${formatPercent(row.reference_value)}.`;
+  }
+  return row.verdict === "repeats" ? "Improved reference consistently." : "No consistent improvement shown.";
+}
+
+function methodSample(row: ReliabilityRow | null): string {
+  return row ? `${row.distinct_teams} teams · ${row.team_map_cases} team-map samples · ${row.rounds_evaluated} later Op rounds` : "No test result";
+}
+
+function methodAgentOutcome(row: ReliabilityRow | null): string {
+  if (!row || row.agent_reference_value == null) return "No agent-rule result included.";
+  const label = agentRuleLabel(row);
+  if (label === "Not enough teams to test") return "Comparison unavailable.";
+  if (label === "Not tested") return "No result included.";
+  const comparison = label === "Tends to repeat" ? "Improved reference" : "No consistent improvement";
+  return `${comparison}: ${formatPercent(row.agent_reference_value)} vs ${formatPercent(row.reference_value)}.`;
+}
+
+function MethodPage() {
+  const { reliability, href } = useDashboard();
+  const minimumRounds = reliability?.constants.minimum_training_rounds;
+  const minimumMatches = reliability?.constants.minimum_matches;
+  const minimumEvaluations = reliability?.constants.minimum_evaluation_rounds;
+  const minimumReference = reliability?.constants.minimum_reference_rounds;
+  const thresholds = minimumMatches !== undefined && minimumEvaluations !== undefined && minimumReference !== undefined
+    ? `Each case also needs at least ${minimumMatches} matches, ${minimumEvaluations} later rounds and ${minimumReference} reference rounds.`
+    : "The match and reference minimums are included with the validation results when available.";
+  const rows = methodReadings.flatMap((reading) => {
+    if (!reading.metric) return [];
+    const row = reliability?.results.find((result) => result.metric === reading.metric && result.variant === "base") ?? null;
+    return row ? [{ reading, row }] : [];
+  });
+  const testedTitles = new Set(rows.map(({ reading }) => reading.title));
+  const untestedReadings = methodReadings.filter((reading) => !testedTitles.has(reading.title)).map((reading) => reading.title);
+  return <div className="oh-page oh-method-page">
+    <PageHeader number="METHOD" title="How we tested this" subtitle="A straightforward check on whether a past reading helps with later Operator rounds." />
+    <section className="oh-method-intro" aria-label="How the test works">
+      <p>For each team, earlier matches make the reading; later matches test it. We compare that later-round result with a reference built from other teams’ histories.</p>
+      <p>{minimumRounds !== undefined ? `The test needs at least ${minimumRounds} Operator rounds to form a reading.` : "The reliability export includes the test's minimum-round requirement when available."} {thresholds} The sample size and the reliability result are separate.</p>
+      <p className="oh-method-labels"><strong>Tends to repeat</strong> means a consistent improvement on the reference; <strong>History only</strong> means improvement was not demonstrated, not that the pattern is false; <strong>Not enough teams to test</strong> means too few teams; <strong>Not tested</strong> means no test was run or included. Percentages compare the reading with its reference; where there is no percentage, the result says whether a consistent improvement was demonstrated.</p>
+    </section>
+    {untestedReadings.length > 0 && <p className="oh-method-untested"><strong>Not tested:</strong> {untestedReadings.join(" · ")}.</p>}
+    {rows.length > 0 && <div className="oh-table-scroll oh-method-table-wrap">
+      <table className="oh-table oh-method-table">
+        <thead><tr><th>Reading</th><th>Result</th><th>Label</th><th>Sample</th></tr></thead>
+        <tbody>{rows.map(({ reading, row }) => {
+          const label = labelForVerdict(row.verdict);
+          const rosterRow = row.metric === "carrier"
+            ? reliability?.results.find((result) => result.metric === "carrier" && result.variant === "roster") ?? null
+            : null;
+          return <tr key={reading.title}>
+            <th scope="row">{reading.title}</th>
+            <td>{methodOutcome(row)}
+              {row.metric === "carrier" && <div className="oh-method-carrier-extra">
+                <small>Current roster: <ReliabilityTag label={rosterRow ? labelForVerdict(rosterRow.verdict) : "Not tested"} /> {methodOutcome(rosterRow)} · {methodSample(rosterRow)}</small>
+                <small>Agent rule: <ReliabilityTag label={agentRuleLabel(row)} /> {methodAgentOutcome(row)} · {methodSample(row)}</small>
+              </div>}
+            </td>
+            <td><ReliabilityTag label={label} /></td>
+            <td>{methodSample(row)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>}
+    <section className="oh-method-limits" aria-labelledby="method-limits-heading">
+      <h2 id="method-limits-heading">Limits to keep in mind</h2>
+      <ul>
+        <li>Teams, patches and maps change; a cross-team result is not a promise about one opponent.</li>
+        <li>Position readings report player positions, not view angles.</li>
+        <li>When a round contains more than one Operator, the exported round history assigns one carrier; ties follow that recorded choice.</li>
+        <li>This work profiles the Operator only; Marshal, Outlaw and Chamber’s Tour de Force are out of scope.</li>
+        <li>The agent-based rule was added after the first results were reviewed, so treat it as a later comparison. Agents are only known at map start.</li>
+      </ul>
+    </section>
+    <Link className="oh-button" to={href("/briefing")}>Back to Briefing</Link>
+  </div>;
 }
 
 /** The export's warnings, without "Mixed major patches" (the strip already shows the patch range and the filter narrows it) and without "Mixed rosters" when filtering by the current roster would keep the very same rounds. */
@@ -460,7 +633,6 @@ function SampleStrip({ selected }: { selected: SelectedProfile }) {
     <SampleBadge level={header.level} />
     <span><strong>{header.matches}</strong> {header.matches === 1 ? "match" : "matches"} · <strong>{header.defense_rounds}</strong> defense rounds</span>
     <span>{header.first_date ? formatDate(header.first_date) : "—"} – {header.last_date ? formatDate(header.last_date) : "—"}{header.patches.length ? ` · patches ${header.patches[0]}${header.patches.length > 1 ? `–${header.patches.at(-1)}` : ""}` : ""}</span>
-    {header.main_carrier && <span>Main carrier <strong>{header.main_carrier.name}</strong>{header.main_carrier.agents[0] ? ` · ${mapLabel(header.main_carrier.agents[0].name)}` : ""} · <Fraction share={header.main_carrier.share} /></span>}
     <div className="oh-strip-filter"><ProfileFilterMenu selected={selected} /></div>
   </section>;
 }
@@ -505,13 +677,6 @@ function ZoneSpreadBar({ parts, total }: { parts: Array<{ name: string; count: n
   </div>;
 }
 
-function ReadRow({ label, share, bar = false, color = "op", swatch }: { label: string; share: Share | null | undefined; bar?: boolean; color?: string; swatch?: string }) {
-  const { href } = useDashboard();
-  const content = <><span className="oh-read-row-label">{swatch && <i className={`oh-read-swatch is-${swatch}`} aria-hidden="true" />}{label}</span><Fraction share={share} />{bar && <ShareBar share={share} color={color} />}</>;
-  const target = shareEvidenceHref(share, href);
-  return target ? <Link className="oh-read-row" to={target}>{content}</Link> : <div className="oh-read-row">{content}</div>;
-}
-
 function ProfileSampleLine({ profile }: { profile: Profile }) {
   const { header } = profile;
   return <div className="oh-profile-sample-line"><SampleBadge level={header.level} /> · {header.matches} matches · {header.operator_rounds.count}/{header.operator_rounds.total} with Operator · {header.first_date ?? "—"} — {header.last_date ?? "—"}</div>;
@@ -544,10 +709,6 @@ function TacticalMap({ map, zones, selected, deaths = false, title, onSelect, po
     </div>{aside}</div>
     <p className={`oh-map-legend${points.length ? " has-round-points" : ""}`}><span className="oh-legend-dot" /> {deaths ? "Carrier death position" : points.length ? `Dot = one round, where the carrier spent most of the phase${onOpenPoint ? " · click to open it" : ""} · not view direction` : "Observed player position · not view direction"}{footnote && <span className="oh-map-footnote">{footnote}</span>}</p>
   </section>;
-}
-
-function ReadCard({ label, tone, phrase, href, bars, sample }: { label: string; tone: string; phrase: string; href: string; bars: ReactNode; sample?: Share | null }) {
-  return <article className={`oh-read-card is-${tone}`}><div className="oh-read-card-head"><span>{label}</span><Link to={href}>DETAILS →</Link></div><Link className="oh-read-summary" to={href}>{phrase}</Link><div className="oh-read-bars">{bars}</div>{sample && <p className="oh-read-sample"><SampleBadge level={sample.level} /> · {sample.matches} {sample.matches === 1 ? "match" : "matches"}</p>}</article>;
 }
 
 function StackedBar({ items }: { items: Array<{ label: string; share: Share; color: string }> }) {
@@ -780,7 +941,7 @@ function RoundReplay({ selected, map, hasReplay }: { selected?: { row: RoundRow;
 }
 
 function IGLSheetPage() {
-  const { href, team, mapName, roster } = useDashboard();
+  const { href, team, mapName, roster, reliability } = useDashboard();
   const notesKey = `${team?.team_id ?? ""}:${mapName}:${roster}`;
   const [notes, setNotes] = useState<CoachNotes>({ signal: "", response: "", drop: "", updated_at: "" });
   const [noteStatus, setNoteStatus] = useState("Loading notes…");
@@ -816,23 +977,50 @@ function IGLSheetPage() {
     const carrier = profile.header.main_carrier;
     const full = profile.economy.by_round_type.find((item) => item.name.toLowerCase().includes("full"));
     const deaths = [...profile.first_kill.death_phases].sort((a, b) => b.share.count - a.share.count)[0];
-    const statements: Array<{ n: number; color: string; phrase: string; subtitle: string; share: Share; metric?: RecencyMetric }> = [];
-    const firstOpening = opening[0]?.zones[0];
+    const statements: Array<{ n: number; color: string; phrase: string; subtitle: string; share: Share; label?: ReliabilityLabel; metric?: RecencyMetric; tied?: boolean }> = [];
+    const openingPhase = opening.find((item) => item.phase === "0-20s");
+    const latePhase = opening.find((item) => item.phase === "40s-plant");
+    const firstOpening = openingPhase?.zones[0];
+    const openingCall = phaseReading(selected, openingPhase, rows).call;
+    const lateCall = phaseReading(selected, latePhase, rows).call;
     const holdOpening = opening.find((item) => item.phase === "20-40s")?.holds_opening_zone;
-    const fallbackOpening = opening.find((item) => item.phase === "40s-plant")?.zones[0];
+    const lateZone = latePhase?.zones[0];
     const affordability = profile.economy.could_afford_not_carried_deduction;
-    if (firstOpening?.share.total) statements.push({ n: 1, color: "op", phrase: `Opens ${firstOpening.name} in the first 20 s`, subtitle: firstOpening.outside_site ? "Outside the site" : "On site or behind", share: firstOpening.share, metric: { kind: "opening", zone: firstOpening.name, share: firstOpening.share } });
-    if (holdOpening?.total) statements.push({ n: 2, color: "purple", phrase: `Holds ${firstOpening?.name ?? "the opening spot"} until 40 s`, subtitle: "Opening position held into the next phase", share: holdOpening });
-    if (fallbackOpening?.share.total) statements.push({ n: 3, color: "blue", phrase: `Falls back to ${fallbackOpening.name} after 40 s`, subtitle: "Most common position in the 40 s → plant phase", share: fallbackOpening.share });
-    if (profile.first_kill.operator_kill.total > 0) statements.push({ n: 4, color: "op", phrase: "Gets the first kill with the Op", subtitle: "Any player of the team, first kill of the round", share: profile.first_kill.operator_kill, metric: { kind: "first-kill", outcome: "operator_kill", share: profile.first_kill.operator_kill } });
-    if (profile.first_kill.carrier_dies_first.total > 0) statements.push({ n: 5, color: "blue", phrase: "Carrier dies first", subtitle: deaths ? `Most deaths: ${phaseLabels[deaths.name] ?? deaths.name}` : "Carrier death phase not recorded", share: profile.first_kill.carrier_dies_first, metric: { kind: "first-kill", outcome: "carrier_dies_first", share: profile.first_kill.carrier_dies_first } });
+    const currentRoster = rosterStatus(selected.document, carrier);
+    const call = carrierCall({
+      operatorRounds: profile.header.operator_rounds.count,
+      minimumTrainingRounds: reliability?.constants.minimum_training_rounds,
+      carrier: carrierTies(rows, carrier),
+      roster: currentRoster,
+    });
+    if (call.kind !== "none") statements.push({
+      n: 1,
+      color: "op",
+      phrase: carrierPhrase(call),
+      subtitle: call.names.length > 1 ? "Tied on Op rounds, same figure for each" : carrier?.agents.length ? `On ${carrier.agents.map((item) => `${mapLabel(item.name)} ${item.share.count}`).join(", ")}` : "Defense rounds with the Op",
+      share: carrier?.share ?? profile.header.operator_rounds,
+      label: call.showTag ? readingReliability(reliability, "carrier", roster).label : undefined,
+    });
+    if (firstOpening && openingCall) {
+      const tied = openingCall.names.length > 1;
+      const phrase = openingCall.kind === "always" ? `Always opens at ${openingCall.headline}` : openingCall.kind === "many" ? `No fixed opening spot: ${openingCall.names.length} zones tied` : `Most often opens at ${openingCall.headline}`;
+      statements.push({ n: 2, color: "op", phrase, subtitle: tied ? "First 20 s · tied, same figure for each" : `First 20 s · ${firstOpening.outside_site ? "outside the site" : "on site or behind"}`, share: firstOpening.share, label: readingReliability(reliability, "position:0-20s", roster).label, metric: tied ? undefined : { kind: "opening", zone: firstOpening.name, share: firstOpening.share }, tied });
+    }
+    if (holdOpening?.total) statements.push({ n: 3, color: "purple", phrase: "Holds its opening spot until 40 s", subtitle: "Opening position held into the next phase", share: holdOpening, label: readingReliability(reliability, "holds-opening", roster).label });
+    if (lateZone && lateCall) {
+      const tied = lateCall.names.length > 1;
+      const phrase = lateCall.kind === "always" ? `After 40 s, always at ${lateCall.headline}` : lateCall.kind === "many" ? `After 40 s, no fixed spot: ${lateCall.names.length} zones tied` : `After 40 s, most often at ${lateCall.headline}`;
+      statements.push({ n: 4, color: "blue", phrase, subtitle: `40 s → plant${tied ? " · tied, same figure for each" : ""}`, share: lateZone.share, label: readingReliability(reliability, "position:40s-plant", roster).label, tied });
+    }
+    if (profile.first_kill.operator_kill.total > 0) statements.push({ n: 5, color: "op", phrase: "Gets the first kill with the Op", subtitle: "Any player of the team, first kill of the round", share: profile.first_kill.operator_kill, label: readingReliability(reliability, "first-kill:operator", roster).label, metric: { kind: "first-kill", outcome: "operator_kill", share: profile.first_kill.operator_kill } });
+    if (profile.first_kill.carrier_dies_first.total > 0) statements.push({ n: 6, color: "blue", phrase: "Carrier dies first", subtitle: deaths ? `Most deaths: ${phaseLabels[deaths.name] ?? deaths.name}` : "Carrier death phase not recorded", share: profile.first_kill.carrier_dies_first, label: readingReliability(reliability, "first-kill:carrier", roster).label, metric: { kind: "first-kill", outcome: "carrier_dies_first", share: profile.first_kill.carrier_dies_first } });
     if (full?.share.total) {
       const ratio = full.share.count / full.share.total;
       const phrase = ratio === 1 ? "Op on every full buy" : full.share.count === 0 ? "No Op on full buys" : ratio > .5 ? "Op on most full buys" : "Op on some full buys";
-      statements.push({ n: 6, color: "gold", phrase, subtitle: `Still has it next round ${profile.economy.has_it_next_round.count}/${profile.economy.has_it_next_round.total}`, share: full.share });
+      statements.push({ n: 7, color: "gold", phrase, subtitle: `Still has it next round ${profile.economy.has_it_next_round.count}/${profile.economy.has_it_next_round.total}`, share: full.share, label: readingReliability(reliability, "buy:full", roster).label });
     }
-    if (affordability && affordability.count > 0) statements.push({ n: 7, color: "gold", phrase: "Could afford it and skipped it", subtitle: "DEDUCTION · Based on the export's affordability criterion", share: affordability });
-    const text = `${team?.team_name ?? profile.header.team_name} · ${profile.header.map_name}\n${statements.map((item) => `${item.n}. ${item.phrase} — ${item.share.count}/${item.share.total} · ${item.share.matches} matches · ${item.subtitle}`).join("\n")}\n\nCoach notes\nSignal: ${notes.signal}\nResponse: ${notes.response}\nWhen to drop it: ${notes.drop}`;
+    if (affordability && affordability.count > 0) statements.push({ n: 8, color: "gold", phrase: "Could afford it and skipped it", subtitle: "DEDUCTION · Based on the export's affordability criterion", share: affordability, label: "Not tested" });
+    const text = `${team?.team_name ?? profile.header.team_name} · ${profile.header.map_name}\n${statements.map((item) => `${item.n}. ${item.phrase} — ${item.share.count}/${item.share.total} · ${item.share.matches} matches · ${item.subtitle}${item.label ? ` · ${item.label}` : ""}`).join("\n")}\n\nCoach notes\nSignal: ${notes.signal}\nResponse: ${notes.response}\nWhen to drop it: ${notes.drop}`;
     const copyText = async () => {
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser.");
@@ -843,8 +1031,8 @@ function IGLSheetPage() {
       }
     };
     return <div className="oh-page oh-igl-sheet"><PageHeader number="06 · IGL SHEET" title={`${profile.header.team_name.toUpperCase()}’S OP ON ${profile.header.map_name.toUpperCase()}`} subtitle="One screen for the IGL before the match. Figures from the export, notes from the staff." aside={<div className="oh-page-actions"><button className="oh-button" type="button" onClick={() => void copyText()}>{copied ? "Copied" : "Copy as text"}</button><button className="oh-button oh-button-primary" type="button" onClick={() => window.print()}>Export PDF</button></div>} />
-      <div className="oh-igl-strip"><EdgeTile label="SAMPLE" value={`${profile.header.level} · ${new Set(rows.map((row) => row.game_id)).size} maps · ${profile.header.operator_rounds.count} Op rounds`} /><EdgeTile label="MAIN CARRIER" value={carrier?.name ?? "No carrier"} /><EdgeTile label="WINDOW" value={`${profile.header.first_date ?? "—"} — ${profile.header.last_date ?? "—"}`} /></div>
-      <div className="oh-igl-layout"><section className="oh-what-data oh-panel"><p className="oh-kicker">WHAT THE DATA SAYS</p>{statements.map((item) => <Link className={`oh-igl-statement is-${item.color}`} key={item.n} to={href("/rounds", { pattern: item.share.pattern || undefined, round: undefined })}><span className="oh-igl-number">{item.n}</span><span className="oh-igl-copy"><strong>{item.phrase}</strong><small>{item.subtitle} · {item.share.matches} matches</small>{"metric" in item && item.metric && <MapByMap compact rows={rows} metric={item.metric} />}</span><b>{item.share.count}<small>/{item.share.total}</small></b></Link>)}</section>
+      <div className="oh-igl-strip"><EdgeTile label="SAMPLE" value={`${profile.header.level} · ${new Set(rows.map((row) => row.game_id)).size} maps · ${profile.header.operator_rounds.count} Op rounds`} /><EdgeTile label="MAIN CARRIER" value={!call.names.length ? "No carrier" : call.shared ? "No fixed carrier" : call.names[0]}>{call.names.length === 1 && !call.shared && currentRoster.kind === "not-current" && <small>not in the current roster</small>}</EdgeTile><EdgeTile label="WINDOW" value={`${profile.header.first_date ?? "—"} — ${profile.header.last_date ?? "—"}`} /></div>
+      <div className="oh-igl-layout"><section className="oh-what-data oh-panel"><p className="oh-kicker">WHAT THE DATA SAYS</p>{statements.map((item) => <Link className={`oh-igl-statement is-${item.color}`} key={item.n} to={href("/rounds", { pattern: item.tied ? undefined : item.share.pattern || undefined, round: undefined })}><span className="oh-igl-number">{item.n}</span><span className="oh-igl-copy"><strong>{item.phrase}</strong><small>{item.subtitle} · {item.share.matches} matches</small>{item.label && <ReliabilityTag label={item.label} />}{"metric" in item && item.metric && <MapByMap compact rows={rows} metric={item.metric} />}</span><b>{item.share.count}<small>/{item.share.total}</small></b></Link>)}</section>
         <CoachNotesPanel notes={notes} onChange={(value) => { setDirty(true); setNotes(value); }} status={noteStatus} error={noteError} />
       </div>
     </div>;

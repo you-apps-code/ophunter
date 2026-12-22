@@ -8,7 +8,7 @@ If `.workspace/AGENTS.local.md` exists, read it first. It holds the maintainer's
 
 ## Project
 
-OpHunter is a pre-match scouting tool for VALORANT coaches. It profiles how an opponent uses the Operator (economy, carrier, defensive positions by round phase, kills, hand-offs) and their defensive setup. Read `README.md` for the scope.
+OpHunter is a pre-match scouting tool for VALORANT coaches. It profiles how an opponent uses the Operator (economy, carrier, positions by round phase, kills, hand-offs). Read `README.md` for the scope.
 
 ## Hard rules
 

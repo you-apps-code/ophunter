@@ -1,6 +1,6 @@
 # OpHunter: Operator Scouting for Coaches
 
-Know where the rival's Operator will be before the round starts. OpHunter turns pro match data into economy-aware sniper and defensive setup maps, with the sample behind every pattern.
+See when a rival brings out the Operator, where it has been seen in each phase of the round, and who usually carries it. OpHunter turns pro match data into a scouting briefing with the sample behind every pattern, and says which patterns held up in later matches; past positions are not a forecast.
 
 > Status: early development for the [Cloud9 x JetBrains: Sky's The Limit Hackathon 2026](https://cloud9.devpost.com/), Category 1 (VALORANT Tactical Scouting, Utility Placement & Operator Profiler).
 
@@ -9,8 +9,8 @@ Know where the rival's Operator will be before the round starts. OpHunter turns 
 OpHunter is a pre-match scouting tool for VALORANT coaching staff. Given an opponent and a map, it shows:
 
 - **Economy timeline:** round by round, when the opponent buys or keeps the Operator, and the rounds where they could afford it but did not.
-- **Operator profile:** who carries it, where they set up on defense early, mid and late in the round, their Operator kills, and when it changes hands.
-- **Defensive setup:** where the five defenders start, with the Operator highlighted.
+- **Operator profile:** who carries it, their agent history, where the Operator has been positioned by round phase, Operator kills, and when it changes hands.
+- **Reliability:** which readings tended to improve on a cross-team reference, which were not shown to help, and where there were not enough teams to test.
 
 Every pattern shows its sample size and links to the rounds behind it, so a coach can check the evidence.
 
@@ -31,8 +31,12 @@ exports outside tracked web assets; the full export lives under ignored `cache/`
 by Vite's development server. The Proposal 3 coach dashboard starts at `/` and keeps opponent, map,
 roster, period, patch, phase, evidence and selected-round state in the URL. It has a fixed visual
 system (no temporary theme selector), with Briefing, Positions, First contact, Economy, Rounds and
-IGL sheet sections. The former pilot remains available as a backup at `/pilot` without a navigation
-link.
+IGL sheet sections. The Briefing leads with when the Operator appears and the zone where it was seen
+most in the selected phase, beside the map, with the carrier on one supporting line. Three reads for
+the IGL and any deduction note follow. The phase selector changes the zone and the map, not the
+carrier, and three or more tied zones are reported as no fixed spot. `/method` explains the validation and is linked from the Briefing and footer, not the
+main navigation. The former pilot remains available as a backup at
+`/pilot` without a navigation link.
 
 Every exported figure shows its `X/N` sample and opens the corresponding rounds on the Rounds page;
 the local export includes a replay for every defensive round. Positions shows one observed point per
@@ -46,6 +50,14 @@ features apply to the local full export; `export --demo` remains unchanged pendi
 dashboard uses maps present in that export; the current local corpus covers 12 maps, with Summit
 intentionally excluded.
 
+Full exports keep `schema_version` 2. `manifest.json` has the optional `reliability_path`, which is
+`null` when no `cache/validation/validation.json` exists; otherwise it points to `reliability.json`,
+containing only aggregate (`total`) validation rows and test constants, with no local paths. Each
+`maps/<map>.json` may include `operator_agents`, the map-wide agent Operator/defense-round counts and
+rate for agents meeting the minimum sample. The web data layer treats both fields as optional, so
+older exports still open and show “Not tested”. Run `validate` before `export --full` to include
+reliability results.
+
 The commands below show a smaller, single-map Lotus setup. To reproduce the current 12-map coverage,
 repeat `maps fetch` and `build` for each included map and pass each map with a separate `--map` flag
 to `export`; the all-team export is about 860 MB in the current corpus.
@@ -58,6 +70,7 @@ export OPHUNTER_CACHE_DIR=cache
 uv sync
 uv run ophunter maps fetch --map lotus   # only after approving the minimap download
 uv run ophunter build --map lotus
+uv run ophunter validate --map lotus
 uv run ophunter export --full --map lotus --team Wadadaa --team Cloud9
 pnpm --dir web install
 OPHUNTER_EXPORT_DIR=../cache/export/full pnpm --dir web dev --host 127.0.0.1

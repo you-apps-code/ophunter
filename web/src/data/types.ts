@@ -25,6 +25,7 @@ export interface Manifest {
   combinations: string[];
   filters: { roster: RosterFilter[]; period: PeriodFilter[]; patch: PatchFilter[] };
   teams_path: string;
+  reliability_path?: string | null;
 }
 
 export interface TeamSummary {
@@ -54,6 +55,38 @@ export interface MapDocument {
   map_name: string;
   callouts: MapCallout[];
   minimap: string | null;
+  operator_agents?: OperatorAgent[];
+}
+
+export interface OperatorAgent {
+  agent: string;
+  operator_rounds: number;
+  defense_rounds: number;
+  rate: number;
+}
+
+export interface ReliabilityRow {
+  metric: string;
+  kind: "choice" | "brier";
+  variant: string;
+  distinct_teams: number;
+  team_map_cases: number;
+  rounds_evaluated: number;
+  team_value: number | null;
+  reference_value: number | null;
+  difference: number | null;
+  ci95: [number, number] | null;
+  verdict: "repeats" | "not_shown" | "insufficient";
+  agent_reference_value?: number | null;
+  agent_difference?: number | null;
+  agent_ci95?: [number, number] | null;
+}
+
+export interface ReliabilityDocument {
+  schema_version: number;
+  maps: string[];
+  constants: { minimum_training_rounds?: number; [key: string]: number | undefined };
+  results: ReliabilityRow[];
 }
 
 export interface RoundRow {
@@ -278,6 +311,7 @@ export interface SelectedProfile {
 
 export interface DataSource {
   getManifest(): Promise<Manifest>;
+  getReliability(): Promise<ReliabilityDocument | null>;
   getTeams(): Promise<TeamSummary[]>;
   getMap(mapName: string): Promise<MapDocument>;
   getProfile(team: string, map: string, filters: ProfileFilters): Promise<SelectedProfile>;

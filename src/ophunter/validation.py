@@ -105,6 +105,13 @@ class ReferenceSummary:
     """Player-rounds in which each agent appeared on defense."""
 
 
+def agent_counts(defense: Sequence[Round], team_id: str) -> tuple[Counter[str], Counter[str]]:
+    """Count defensive player-rounds and Operator carries by agent for one team."""
+    carries = Counter(p.agent for r in defense for p in operator_carriers(r, team_id))
+    appearances = Counter(p.agent for r in defense for p in r.players_of(team_id))
+    return carries, appearances
+
+
 def split_matches(
     rounds: Iterable[Round], team_id: str
 ) -> tuple[tuple[Round, ...], tuple[Round, ...]] | None:
@@ -217,13 +224,14 @@ def _reference_summary(
                         team_counts[metric.name] += evidence.share.count
                         team_totals[metric.name] += evidence.share.total
                 team_zones.update(_opening_zones(profile))
+            team_agent_carries, team_agent_appearances = agent_counts(defense, team_id)
             team_summary = ReferenceSummary(
                 team_counts,
                 team_totals,
                 team_zones,
                 len(defense),
-                Counter(p.agent for r in defense for p in operator_carriers(r, team_id)),
-                Counter(p.agent for r in defense for p in r.players_of(team_id)),
+                team_agent_carries,
+                team_agent_appearances,
             )
             if profile_cache is not None:
                 profile_cache[cache_key] = team_summary

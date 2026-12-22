@@ -40,6 +40,7 @@ function fixtureSource(): DataSource {
         teams_path: "teams.json",
       };
     },
+    async getReliability() { return null; },
     async getTeams() {
       return teamList;
     },

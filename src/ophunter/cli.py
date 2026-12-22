@@ -14,7 +14,7 @@ from pathlib import Path
 from ophunter import minimap_api
 from ophunter.config import Settings, load_settings
 from ophunter.economy import operator_carriers, operator_origin, round_type
-from ophunter.export import DemoExportNotConfigured, export_demo, export_full
+from ophunter.export import DemoExportNotConfigured, export_demo, export_full, validation_path
 from ophunter.grid_feed import (
     feed_path,
     iter_positions,
@@ -382,6 +382,8 @@ def export(settings: Settings, args: argparse.Namespace) -> int:
         print(f"Export failed: {error}")
         return 2
     print(f"Full export written to {output}")
+    if not validation_path(settings).is_file():
+        print("Warning: validation.json not found; reliability data was not included.")
     return 0
 
 
