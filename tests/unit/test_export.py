@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 from argparse import Namespace
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -106,6 +107,7 @@ def test_full_export_normalizes_rows_and_writes_every_defense_replay(tmp_path: P
     output = export_full(settings, ["testmap"], ["t-def"])
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["mode"] == "full"
+    assert "demo_replays" not in manifest
     assert manifest["schema_version"] == 2
     assert manifest["combinations"] == list(COMBINATIONS)
     assert len(manifest["combinations"]) == 12
@@ -215,8 +217,11 @@ def test_period_windows_subtract_calendar_months_and_clamp_month_ends() -> None:
 def test_demo_export_fails_closed_and_full_export_stays_in_cache(tmp_path: Path) -> None:
     settings = _fixture_data(tmp_path)
     with pytest.raises(DemoExportNotConfigured):
-        export_demo()
+        export_demo(settings, None)
+    with pytest.raises(DemoExportNotConfigured):
+        export_demo(settings, tmp_path / "missing.json")
     assert main(["export", "--demo"]) == 2
+    assert not (settings.cache_dir / "export").exists()
     with pytest.raises(ValueError, match="inside the ignored cache"):
         export_full(settings, ["testmap"], ["t-def"], tmp_path / "public")
 
@@ -317,7 +322,11 @@ def test_export_cli_warns_when_validation_is_missing(
     settings = _fixture_data(tmp_path)
 
     assert (
-        cli.export(settings, Namespace(demo=False, map=["testmap"], team=["t-def"], out=None)) == 0
+        cli.export(
+            settings,
+            Namespace(demo=False, map=["testmap"], team=["t-def"], out=None, allowlist=None),
+        )
+        == 0
     )
 
     assert "Warning: validation.json not found" in capsys.readouterr().out
@@ -329,15 +338,23 @@ def test_export_cli_demo_never_writes_the_full_export(
     settings = _fixture_data(tmp_path)
     monkeypatch.setenv("STL_DATA_DIR", str(settings.data_dir))
     monkeypatch.setenv("OPHUNTER_CACHE_DIR", str(settings.cache_dir))
-    demo_calls: list[None] = []
+    demo_calls: list[Path | None] = []
+
+    def fake_demo(_settings: Settings, allowlist: Path | None) -> Path:
+        demo_calls.append(allowlist)
+        return tmp_path / "demo-output"
 
     def fake_full(*_args: object, **_kwargs: object) -> Path:
         raise AssertionError("--demo must not run the full export")
 
-    monkeypatch.setattr(cli, "export_demo", lambda: demo_calls.append(None))
+    monkeypatch.setattr(cli, "export_demo", fake_demo)
     monkeypatch.setattr(cli, "export_full", fake_full)
-    assert main(["export", "--demo", "--map", "testmap"]) == 0
-    assert demo_calls == [None]
+    assert main(["export", "--demo", "--allowlist", "list.json"]) == 0
+    assert demo_calls == [Path("list.json")]
+    for option in ("--map", "--team", "--out"):
+        assert main(["export", "--demo", "--allowlist", "list.json", option, "x"]) == 2
+    assert main(["export", "--full", "--map", "testmap", "--allowlist", "list.json"]) == 2
+    assert demo_calls == [Path("list.json")]
     assert not (settings.cache_dir / "export").exists()
 
 
@@ -359,3 +376,93 @@ def test_invented_export_fixture_is_reproducible(tmp_path: Path) -> None:
         fixture.mkdir(parents=True, exist_ok=True)
         shutil.copytree(generated, fixture, dirs_exist_ok=True)
     assert _file_map(generated) == _file_map(fixture)
+
+
+def _allowlist(tmp_path: Path, teams: object, replays: object) -> Path:
+    path = tmp_path / "allowlist.json"
+    path.write_text(json.dumps({"teams": teams, "replays": replays}), encoding="utf-8")
+    return path
+
+
+APPROVED_TEAM = [{"team_id": "t-def", "maps": ["testmap"]}]
+APPROVED_REPLAY = [{"map": "testmap", "game_id": "game-1", "round": 2}]
+
+
+def test_demo_export_writes_only_the_allowlisted_teams_maps_and_replays(tmp_path: Path) -> None:
+    settings = _fixture_data(tmp_path)
+    save_calibration(
+        MapCalibration("othermap", 0.0001, 0.0001, 0.5, 0.1, CALIBRATION.callouts),
+        settings.minimaps_dir / "othermap.json",
+    )
+    attackers_defend = replace(
+        _round(3, 4000.0),
+        teams=(
+            TeamRound("t-att", "Invented Attackers", "defender"),
+            TeamRound("t-def", "Invented Defenders", "attacker"),
+        ),
+    )
+    save_rounds(
+        settings.cache_dir / "rounds" / "testmap" / "series-1.json",
+        [_round(1, 4000.0), _round(2, 6000.0), attackers_defend],
+    )
+    save_rounds(settings.cache_dir / "rounds" / "othermap" / "series-1.json", [_round(1, 4000.0)])
+
+    output = export_demo(settings, _allowlist(tmp_path, APPROVED_TEAM, APPROVED_REPLAY))
+
+    assert output == settings.cache_dir / "export" / "demo"
+    assert set(_file_map(output)) == {
+        "manifest.json",
+        "maps/testmap.json",
+        "replays/testmap/game-1-2.json",
+        "teams.json",
+        "teams/t-def/testmap.json",
+    }
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["mode"] == "demo"
+    assert manifest["demo_replays"] == {"testmap": 1}
+    assert list(manifest["maps"]) == ["testmap"]
+    [team] = json.loads((output / "teams.json").read_text(encoding="utf-8"))
+    assert team["team_id"] == "t-def"
+    payload = json.loads((output / team["path"]).read_text(encoding="utf-8"))
+    for combination in payload["combinations"].values():
+        listed = set(combination["round_replays"].values())
+        for references in combination["replays"].values():
+            listed.update(references["matches"], references["exceptions"])
+        assert listed <= {"replays/testmap/game-1-2.json"}
+
+
+def test_demo_export_replaces_the_previous_one_only_when_it_succeeds(tmp_path: Path) -> None:
+    settings = _fixture_data(tmp_path)
+    output = export_demo(settings, _allowlist(tmp_path, APPROVED_TEAM, APPROVED_REPLAY))
+    before = _file_map(output)
+
+    unknown = [{"map": "testmap", "game_id": "game-1", "round": 9}]
+    with pytest.raises(ValueError, match="game-1:9"):
+        export_demo(settings, _allowlist(tmp_path, APPROVED_TEAM, unknown))
+    assert _file_map(output) == before
+    assert not output.with_name("demo.partial").exists()
+
+    export_demo(settings, _allowlist(tmp_path, APPROVED_TEAM, []))
+    assert set(before) - set(_file_map(output)) == {"replays/testmap/game-1-2.json"}
+
+
+@pytest.mark.parametrize(
+    ("teams", "replays"),
+    [
+        ([], []),
+        ("t-def", []),
+        ([{"team_id": "t-def"}], []),
+        ([{"team_id": "t-def", "maps": []}], []),
+        ([{"team_id": "t-def", "maps": ["testmap"], "all": True}], []),
+        ([{"team_id": "Invented Defenders", "maps": ["testmap"]}], []),
+        (APPROVED_TEAM, [{"map": "testmap", "game_id": "game-1", "round": "2"}]),
+        (APPROVED_TEAM, [{"map": "othermap", "game_id": "game-1", "round": 2}]),
+    ],
+)
+def test_demo_export_rejects_doubtful_allowlists(
+    tmp_path: Path, teams: object, replays: object
+) -> None:
+    settings = _fixture_data(tmp_path)
+    with pytest.raises((DemoExportNotConfigured, ValueError)):
+        export_demo(settings, _allowlist(tmp_path, teams, replays))
+    assert not (settings.cache_dir / "export" / "demo").exists()

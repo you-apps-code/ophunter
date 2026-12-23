@@ -6,7 +6,7 @@ import re
 import shutil
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -38,8 +38,24 @@ HEADLINE_REPLAY_LIMIT = 3
 MIN_AGENT_APPEARANCES = 100
 
 
+DEMO_ALLOWLIST_FORMAT = (
+    '{"teams": [{"team_id": "...", "maps": ["..."]}], '
+    '"replays": [{"map": "...", "game_id": "...", "round": 1}]}'
+)
+
+
 class DemoExportNotConfigured(RuntimeError):
-    """The public demo must not export data until its approved allowlist exists."""
+    """The public demo must not export anything without its approved allowlist."""
+
+
+@dataclass(frozen=True, slots=True)
+class DemoAllowlist:
+    """Everything the public demo may contain. Nothing outside it is ever written."""
+
+    teams: Mapping[str, frozenset[str]]
+    """Map name to the team IDs whose profile on that map is published."""
+    replays: Mapping[str, frozenset[tuple[str, int]]]
+    """Map name to the (game ID, round number) pairs whose replay is published."""
 
 
 def _component(value: str) -> str:
@@ -324,7 +340,9 @@ def _profile_file(
     team_id: str,
     output: Path,
     rosters: Mapping[str, LatestRoster],
+    allowed_replays: frozenset[tuple[str, int]] | None = None,
 ) -> dict[str, Any] | None:
+    """Write one team and map. ``allowed_replays`` limits the replays; ``None`` means all."""
     profiles: dict[str, Profile] = {}
     try:
         base_profile = profile_for_team(settings, map_data, team_id, roster="all", rosters=rosters)
@@ -387,7 +405,7 @@ def _profile_file(
     round_paths = {
         key: f"replays/{_component(map_data.map_name)}/{_component(key[0])}-{key[1]}.json"
         for key in sorted_keys
-        if key in rounds_by_key
+        if key in rounds_by_key and (allowed_replays is None or key in allowed_replays)
     }
     combinations: dict[str, Any] = {}
     team_name = ""
@@ -450,13 +468,28 @@ def export_full(
     cache_root = settings.cache_dir.resolve()
     if not output.resolve().is_relative_to(cache_root):
         raise ValueError(f"full export must stay inside the ignored cache directory: {cache_root}")
-    output.mkdir(parents=True, exist_ok=True)
+    _write_export(settings, output, "full", map_names, team_queries)
+    return output
 
+
+def _write_export(
+    settings: Settings,
+    output: Path,
+    mode: str,
+    map_names: Sequence[str],
+    team_queries: Sequence[str] = (),
+    allowlist: DemoAllowlist | None = None,
+) -> None:
+    output.mkdir(parents=True, exist_ok=True)
     rosters = read_latest_rosters(settings.data_dir)
     team_summaries: list[dict[str, Any]] = []
     map_manifest: dict[str, Any] = {}
     for map_name in sorted(set(map_names)):
         map_data = load_map(settings, map_name)
+        allowed_replays: frozenset[tuple[str, int]] | None = None
+        if allowlist is not None:
+            allowed_replays = allowlist.replays.get(map_name, frozenset())
+            _check_demo_replays(map_data, allowlist.teams[map_name], allowed_replays)
         map_file = f"maps/{_component(map_name)}.json"
         _write_json(output / map_file, _map_document(map_data, settings, output))
         last_date = (
@@ -465,15 +498,18 @@ def export_full(
             .isoformat()
         )
         map_manifest[map_name] = {"path": map_file, "last_date": last_date}
-        selected = (
-            [find_team(map_data, query) for query in team_queries]
-            if team_queries
-            else sorted(map_data.names)
-        )
+        if allowlist is not None:
+            selected = sorted(allowlist.teams[map_name])
+        elif team_queries:
+            selected = [find_team(map_data, query) for query in team_queries]
+        else:
+            selected = sorted(map_data.names)
         for team_id in sorted(set(selected)):
-            summary = _profile_file(settings, map_data, team_id, output, rosters)
+            summary = _profile_file(settings, map_data, team_id, output, rosters, allowed_replays)
             if summary is not None:
                 team_summaries.append(summary)
+            elif allowlist is not None:
+                raise ValueError(f"allowlist: team {team_id} has no defense rounds on {map_name}")
 
     validation_file = validation_path(settings)
     reliability_file = output / "reliability.json"
@@ -486,11 +522,17 @@ def export_full(
         reliability_file.unlink(missing_ok=True)
 
     _write_json(output / "teams.json", team_summaries)
+    demo_fields: dict[str, Any] = {}
+    if allowlist is not None:
+        demo_fields["demo_replays"] = {
+            name: len(keys) for name, keys in sorted(allowlist.replays.items())
+        }
     _write_json(
         output / "manifest.json",
         {
+            **demo_fields,
             "schema_version": SCHEMA_VERSION,
-            "mode": "full",
+            "mode": mode,
             "maps": map_manifest,
             "combinations": list(COMBINATIONS),
             "filters": {"roster": list(ROSTERS), "period": list(PERIODS), "patch": list(PATCHES)},
@@ -498,11 +540,94 @@ def export_full(
             "reliability_path": reliability_path,
         },
     )
-    return output
 
 
-def export_demo(*_args: Any, **_kwargs: Any) -> None:
-    """Fail closed until TASK-003's public allowlist has been approved and configured."""
-    raise DemoExportNotConfigured(
-        "demo export is disabled: configure the approved teams, maps and rounds allowlist first"
+def _entry(value: Any, keys: set[str], section: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ValueError(f"allowlist: each entry of {section} needs exactly {sorted(keys)}")
+    return value
+
+
+def _name(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"allowlist: {field} must be a non-empty string")
+    return value
+
+
+def read_demo_allowlist(path: Path | None) -> DemoAllowlist:
+    """Read the approved teams, maps and replay rounds. Any doubt is an error, never a default."""
+    if path is None or not path.is_file():
+        raise DemoExportNotConfigured(
+            "demo export needs the approved allowlist: pass --allowlist FILE with "
+            + DEMO_ALLOWLIST_FORMAT
+        )
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"allowlist: {path} is not valid JSON ({error})") from error
+    document = _entry(payload, {"teams", "replays"}, "the file")
+    if not isinstance(document["teams"], list) or not isinstance(document["replays"], list):
+        raise ValueError("allowlist: teams and replays must be lists")
+    teams: dict[str, set[str]] = defaultdict(set)
+    for item in document["teams"]:
+        entry = _entry(item, {"team_id", "maps"}, "teams")
+        team_id = _name(entry["team_id"], "team_id")
+        if not isinstance(entry["maps"], list) or not entry["maps"]:
+            raise ValueError(f"allowlist: team {team_id} needs at least one map")
+        for map_name in entry["maps"]:
+            teams[_name(map_name, "map")].add(team_id)
+    if not teams:
+        raise DemoExportNotConfigured("allowlist: no teams are approved, so nothing is exported")
+    replays: dict[str, set[tuple[str, int]]] = defaultdict(set)
+    for item in document["replays"]:
+        entry = _entry(item, {"map", "game_id", "round"}, "replays")
+        map_name = _name(entry["map"], "map")
+        number = entry["round"]
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise ValueError("allowlist: round must be a positive whole number")
+        if map_name not in teams:
+            raise ValueError(f"allowlist: replay on {map_name}, but no team is approved there")
+        replays[map_name].add((_name(entry["game_id"], "game_id"), number))
+    return DemoAllowlist(
+        {name: frozenset(ids) for name, ids in teams.items()},
+        {name: frozenset(keys) for name, keys in replays.items()},
     )
+
+
+def _check_demo_replays(
+    map_data: MapData, team_ids: frozenset[str], replays: frozenset[tuple[str, int]]
+) -> None:
+    """Fail when an approved replay is not a defense round of an approved team."""
+    available = set()
+    for round_data in map_data.rounds:
+        defender = round_data.team("defender")
+        if defender is not None and defender.team_id in team_ids:
+            available.add(round_key(round_data))
+    missing = sorted(replays - available)
+    if missing:
+        raise ValueError(
+            f"allowlist: replays on {map_data.map_name} that are not defense rounds of an "
+            "approved team: " + ", ".join(f"{game}:{number}" for game, number in missing)
+        )
+
+
+def export_demo(settings: Settings, allowlist_path: Path | None) -> Path:
+    """Export only what the allowlist names, for a public static site.
+
+    The folder is replaced as a whole, so nothing from an earlier list is left behind, and a
+    failed export keeps the previous one.
+    """
+    allowlist = read_demo_allowlist(allowlist_path)
+    output = settings.cache_dir / "export" / "demo"
+    staging = output.with_name("demo.partial")
+    if staging.exists():
+        shutil.rmtree(staging)
+    try:
+        _write_export(settings, staging, "demo", sorted(allowlist.teams), allowlist=allowlist)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    if output.exists():
+        shutil.rmtree(output)
+    staging.rename(output)
+    return output

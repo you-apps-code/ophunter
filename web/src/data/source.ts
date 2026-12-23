@@ -38,6 +38,8 @@ export function createDataSource(fetcher: typeof fetch = fetch): DataSource {
       responsePromise = fetcher(url).then((response) => {
         if (response.status === 404) throw new MissingDataError(`No exported data at ${path}`);
         if (!response.ok) throw new DataRequestError(`Could not load ${path} (${response.status})`);
+        // Static hosts answer unknown paths of a single-page app with index.html and a 200.
+        if (response.headers.get("content-type")?.includes("text/html")) throw new MissingDataError(`No exported data at ${path}`);
         return response.json() as Promise<unknown>;
       });
       cache.set(url, responsePromise);

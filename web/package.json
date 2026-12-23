@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:demo": "tsc --noEmit && vite build --mode demo --outDir ../cache/demo-site --emptyOutDir",
+    "preview:demo": "vite preview --mode demo --outDir ../cache/demo-site",
     "test": "vitest run",
     "preview": "vite preview"
   },

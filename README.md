@@ -2,6 +2,8 @@
 
 See when a rival brings out the Operator, where it has been seen in each phase of the round, and who usually carries it. OpHunter turns pro match data into a scouting briefing with the sample behind every pattern, and says which patterns held up in later matches; past positions are not a forecast.
 
+> Demo: <https://ophunter-f13bc.web.app> (a selection of teams and maps).
+>
 > Status: early development for the [Cloud9 x JetBrains: Sky's The Limit Hackathon 2026](https://cloud9.devpost.com/), Category 1 (VALORANT Tactical Scouting, Utility Placement & Operator Profiler).
 
 ## What it does
@@ -48,8 +50,7 @@ Buy-type and carrier filters work in every phase. Profiles are precomputed for a
 all/last 6 months/last 3 months, and all/latest major patch; date windows are inclusive calendar months
 ending on that opponent's latest defensive round on the map. A filter combination with no rounds is
 omitted and the dashboard offers a reset. The IGL sheet saves staff notes under ignored `cache/notes/`
-through Vite's local endpoint, with a `localStorage` fallback marked as browser-only. These export
-features apply to the local full export; `export --demo` remains unchanged pending TASK-003. The
+through Vite's local endpoint, with a `localStorage` fallback marked as browser-only. The
 dashboard uses maps present in that export; the current local corpus covers 12 maps, with Summit
 intentionally excluded.
 
@@ -84,9 +85,46 @@ without it, `export --full` exports every team with defensive rounds on the sele
 build contains the interface only and does not embed the full export; `file://` and `pnpm preview`
 do not serve local full exports.
 
-`ophunter export --demo` currently fails closed and writes nothing until TASK-003's approved public
-allowlist for teams, maps and replay rounds is configured. Never copy a full export into
-`web/public/data/`, `web/dist/` or a hosted deployment.
+Never copy a full export into `web/public/data/`, `web/dist/` or a hosted deployment.
+
+### Public demo
+
+A hosted demo contains only what an explicit allowlist names: profiles by team ID and map, and single
+replay rounds. The list identifies real matches, so keep it in an ignored folder, not in the
+repository. Its format, with invented values:
+
+```json
+{
+  "teams": [{ "team_id": "0001", "maps": ["haven"] }],
+  "replays": [{ "map": "haven", "game_id": "invented-game", "round": 7 }]
+}
+```
+
+```bash
+uv run ophunter export --demo --allowlist cache/demo-allowlist.json
+pnpm --dir web build:demo      # writes the site to cache/demo-site
+pnpm --dir web preview:demo    # check it locally
+```
+
+`export --demo` writes nothing without a valid list, rejects unknown fields, teams without defense
+rounds and replays that are not a defense round of a listed team, and replaces `cache/export/demo` as
+a whole so nothing from an earlier list stays behind. It prints every file it writes. The web app
+says that it is a demo and which maps have replays, marks the rounds that have a replay and explains what is missing. Hosted
+builds keep coach notes in the browser and send them nowhere.
+
+`cache/demo-site` is a static single-page app: the host must serve it at the root of a domain and
+answer unknown paths with `index.html`. Upload that folder directly. Do not deploy it from Git: the
+exported data must not enter a repository or one of its branches.
+
+`firebase.json` has the configuration for Firebase Hosting. To check the site in the local emulator
+and publish it (this makes the exported demo public):
+
+```bash
+firebase emulators:start --only hosting --project demo-ophunter   # http://127.0.0.1:5055
+firebase deploy --only hosting --project YOUR_PROJECT_ID
+```
+
+The current demo is at <https://ophunter-f13bc.web.app>.
 
 ## Development
 
@@ -125,6 +163,7 @@ uv run ophunter validate [--map lotus] [--workers N] [--json]  # validate readin
 uv run ophunter rounds --team NAME_OR_ID --map lotus [--pattern ID] [--json]  # rounds behind a figure
 uv run ophunter replay --map lotus --series SERIES_ID --round N [--json]  # 2D replay of one round
 uv run ophunter export --full --map lotus [--team NAME_OR_ID]  # static local web data in cache/
+uv run ophunter export --demo --allowlist FILE  # public demo data, only what the list names
 ```
 
 `profile` prints the reliability header (matches, dates, patches, roster, main carrier, sample level), where the Operator opens and whether it holds by round phase, what happens with the first kill and where the carrier dies, and the economy (presence by round type, continuity into the next round). Every figure is `count/total`; figures with a low sample are marked with `*`, and deductions are labelled as such. `--team` accepts a team ID or a current or former name. Filters: `--since` and `--until` (`YYYY-MM-DD`, inclusive), `--patch` (`12.08`, or `12` for every 12.x) and `--roster current` (rounds where at least 4 of the five players of the team's latest map played; `all` by default). Figures, sample levels and warnings are computed on the filtered rounds, and the header lists the filters applied.

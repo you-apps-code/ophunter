@@ -677,4 +677,70 @@ describe("Proposal 3 coach dashboard", () => {
     renderDashboard(offline);
     expect(await screen.findByRole("heading", { name: "Export unavailable" })).toBeTruthy();
   });
+
+  it("explains the public demo, marks the rounds with a replay and points to them", async () => {
+    const base = fixtureSource();
+    const document = structuredClone(teamDocument) as TeamMapDocument;
+    const combination = document.combinations["roster=all&period=all&patch=all"];
+    combination.round_replays = { "game-1:2": "replays/testmap/game-1-2.json" };
+    combination.replays = {};
+    const demo: DataSource = {
+      ...base,
+      async getManifest() { return { ...await base.getManifest(), mode: "demo" as const, demo_replays: { testmap: 1 } }; },
+      async getProfile() { return { document, combination }; },
+    };
+    renderDashboard(demo);
+    expect((await screen.findByText("Public demo")).parentElement?.textContent).toContain("Invented Defenders on Testmap, with a few round replays on Testmap.");
+
+    cleanup();
+    const complete: DataSource = { ...demo, async getManifest() { return { ...await base.getManifest(), mode: "demo" as const, demo_replays: { testmap: 9999 } }; } };
+    renderDashboard(complete);
+    expect((await screen.findByText("Public demo")).parentElement?.textContent).toContain("Invented Defenders on Testmap, with the replay of every defensive round.");
+
+    cleanup();
+    window.history.replaceState(null, "", "/rounds?team=t-def&map=testmap&round=game-1%3A1");
+    renderDashboard(demo);
+    expect(await screen.findByText(/This replay is not part of the public demo/)).toBeTruthy();
+    expect(screen.getAllByText("Replay")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "R2 vs Invented Attackers" }));
+    expect(await screen.findByRole("slider", { name: "Replay position" })).toBeTruthy();
+
+    cleanup();
+    combination.evidence["other.pattern"] = { ...combination.evidence["opening.0-20s.zone.a-main"], rounds: [0], matched: [0] };
+    window.history.replaceState(null, "", "/rounds?team=t-def&map=testmap&pattern=other.pattern");
+    renderDashboard(demo);
+    expect(await screen.findByText(/The public demo has no replays for these rounds/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "R2 vs Invented Attackers" }));
+    expect(await screen.findByRole("slider", { name: "Replay position" })).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get("pattern")).toBeNull();
+
+    cleanup();
+    combination.evidence["other.pattern"] = { ...combination.evidence["other.pattern"], rounds: [1], matched: [1] };
+    window.history.replaceState(null, "", "/rounds?team=t-def&map=testmap&pattern=other.pattern");
+    renderDashboard(demo);
+    expect(await screen.findByText("Rounds here with a replay:")).toBeTruthy();
+    expect(screen.queryByText(/The public demo has no replays/)).toBeNull();
+    expect(screen.getByText("Select a round to view its replay.")).toBeTruthy();
+
+    cleanup();
+    combination.round_replays = { "game-1:1": "replays/testmap/game-1-1.json", "game-1:2": "replays/testmap/game-1-2.json" };
+    combination.evidence["other.pattern"] = { ...combination.evidence["other.pattern"], rounds: [0, 1], matched: [1] };
+    window.history.replaceState(null, "", "/rounds?team=t-def&map=testmap&pattern=other.pattern");
+    renderDashboard(demo);
+    await screen.findByText("Rounds here with a replay:");
+    expect(screen.getAllByRole("button", { name: /· (fits|exception)$/ }).map((button) => button.textContent)).toEqual(["R2 vs Invented Attackers · fits", "R1 vs Invented Attackers · exception"]);
+
+    cleanup();
+    window.history.replaceState(null, "", "/briefing?team=t-other&map=testmap");
+    renderDashboard(demo);
+    expect(await screen.findByText("This opponent and map are not part of the public demo.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Choose another opponent" }).getAttribute("href")).toBe("/");
+  });
+
+  it("shows the full Riot fan-project notice on every page", async () => {
+    renderDashboard(fixtureSource());
+    const notice = await screen.findByRole("note", { name: "Legal notice" });
+    expect(notice.textContent).toContain("“Legal Jibber Jabber” policy using assets owned by Riot Games");
+    expect(notice.textContent).toContain("does not endorse or sponsor this project");
+  });
 });

@@ -22,4 +22,14 @@ describe("coach notes storage", () => {
     expect((await loadNotes("team-1", "Lotus", "all", failed)).notes).toMatchObject({ signal: "A", response: "B", drop: "C" });
     vi.unstubAllGlobals();
   });
+
+  it("never sends notes over the network without the development endpoint", async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) } });
+    const fetcher = vi.fn<typeof fetch>();
+    expect((await saveNotes("team-1", "Lotus", "all", { signal: "A", response: "B", drop: "C" }, fetcher, false)).storage).toBe("browser");
+    expect((await loadNotes("team-1", "Lotus", "all", fetcher, false)).notes).toMatchObject({ signal: "A", response: "B", drop: "C" });
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
 });

@@ -368,14 +368,25 @@ def replay(
 
 
 def export(settings: Settings, args: argparse.Namespace) -> int:
-    """Export local JSON, or refuse a public export until its allowlist is approved."""
+    """Export local JSON, or the public demo limited to its approved allowlist."""
     if args.demo:
+        if args.map or args.team or args.out:
+            print("Export failed: --demo takes its teams and maps only from --allowlist")
+            return 2
         try:
-            export_demo()
-        except DemoExportNotConfigured as error:
+            output = export_demo(settings, args.allowlist)
+        except (DemoExportNotConfigured, NoCachedRounds, TeamLookupError, ValueError) as error:
             print(f"Export failed: {error}")
             return 2
+        files = sorted(path for path in output.rglob("*") if path.is_file())
+        size = sum(path.stat().st_size for path in files)
+        print(f"Demo export written to {output}: {len(files)} files, {size / 1_000_000:.1f} MB")
+        for path in files:
+            print(f"  {path.relative_to(output)}  {path.stat().st_size / 1000:.0f} KB")
         return 0
+    if args.allowlist:
+        print("Export failed: --allowlist only applies to --demo")
+        return 2
     try:
         output = export_full(settings, args.map or (), args.team or (), args.out)
     except (NoCachedRounds, TeamLookupError, ValueError) as error:
@@ -513,6 +524,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--team", action="append", help="team name or ID; repeat to select more"
     )
     export_cmd.add_argument("--out", type=Path, help="output directory below OPHUNTER_CACHE_DIR")
+    export_cmd.add_argument(
+        "--allowlist", type=Path, help="JSON file with the teams, maps and replays of the demo"
+    )
     validate_cmd = commands.add_parser(
         "validate", help="validate profile readings against later cached matches"
     )

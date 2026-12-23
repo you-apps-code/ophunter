@@ -27,6 +27,12 @@ type ProfileState =
 
 interface DashboardContextValue {
   source: DataSource;
+  /** The public demo: a few allowlisted teams, maps and replays instead of the full local export. */
+  demo: boolean;
+  /** Where the demo has replays, for example "Haven" or "12 maps"; empty when it has none. */
+  demoReplays: string;
+  /** The demo has the replay of every defensive round of its teams. */
+  demoReplaysComplete: boolean;
   reliability: ReliabilityDocument | null;
   teams: TeamSummary[];
   maps: string[];
@@ -83,6 +89,9 @@ function DashboardLayout({ source }: { source: DataSource }) {
   const onLanding = location.pathname === "/";
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [reliability, setReliability] = useState<ReliabilityDocument | null>(null);
+  const [demo, setDemo] = useState(false);
+  const [demoReplays, setDemoReplays] = useState("");
+  const [demoReplaysComplete, setDemoReplaysComplete] = useState(false);
   const [catalog, setCatalog] = useState<"loading" | "ready" | "error">("loading");
   const [profileState, setProfileState] = useState<ProfileState>({ kind: "idle" });
   const [retry, setRetry] = useState(0);
@@ -99,8 +108,8 @@ function DashboardLayout({ source }: { source: DataSource }) {
   useEffect(() => {
     let active = true;
     setCatalog("loading");
-    source.getTeams().then((items) => {
-      if (active) { setTeams(items); setCatalog("ready"); }
+    Promise.all([source.getManifest(), source.getTeams()]).then(([manifest, items]) => {
+      if (active) { setDemo(manifest.mode === "demo"); const replayMaps = Object.keys(manifest.demo_replays ?? {}); setDemoReplays(replayMaps.length > 3 ? `${replayMaps.length} maps` : replayMaps.map(mapLabel).join(", ")); setDemoReplaysComplete(replayMaps.length > 0 && Object.values(manifest.demo_replays ?? {}).reduce((sum, count) => sum + count, 0) >= items.reduce((sum, item) => sum + item.defense_rounds, 0)); setTeams(items); setCatalog("ready"); }
     }).catch(() => { if (active) setCatalog("error"); });
     return () => { active = false; };
   }, [retry, source]);
@@ -117,7 +126,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
 
   useEffect(() => {
     if (catalog !== "ready" || !teamId || onLanding) { setProfileState({ kind: "idle" }); return; }
-    if (!team) { setProfileState({ kind: "empty", message: "No profile for this opponent and map." }); return; }
+    if (!team) { setProfileState({ kind: "empty", message: demo ? "This opponent and map are not part of the public demo." : "No profile for this opponent and map." }); return; }
     let active = true;
     setProfileState({ kind: "loading" });
     Promise.all([source.getProfile(teamId, activeMap, profileFilters), source.getMap(activeMap)]).then(([selected, map]) => {
@@ -128,7 +137,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
       setProfileState({ kind: error instanceof Error && error.name === "MissingDataError" ? "empty" : "error", message });
     });
     return () => { active = false; };
-  }, [activeMap, catalog, onLanding, profileFilters, retry, source, team, teamId]);
+  }, [activeMap, catalog, demo, onLanding, profileFilters, retry, source, team, teamId]);
 
   const updateQueries = useCallback((values: Record<string, string>) => {
     const next = new URLSearchParams(query);
@@ -156,7 +165,7 @@ function DashboardLayout({ source }: { source: DataSource }) {
     if (pattern) next.set("pattern", pattern);
     navigate({ pathname: "/rounds", search: next.toString() ? `?${next}` : "" });
   }, [navigate, query]);
-  const value: DashboardContextValue = { source, reliability, teams, maps, teamId, mapName: activeMap, roster, period, patch, profileFilters, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
+  const value: DashboardContextValue = { source, demo, demoReplays, demoReplaysComplete, reliability, teams, maps, teamId, mapName: activeMap, roster, period, patch, profileFilters, team, search: new URLSearchParams(query), profileState, updateQuery, updateQueries, chooseMap, href, openRound };
   const sectionsLocked = onLanding && !(teamId && mapName);
   const isMethod = location.pathname === "/method";
   return <DashboardContext.Provider value={value}>
@@ -172,12 +181,18 @@ function DashboardLayout({ source }: { source: DataSource }) {
           : <Link className="oh-versus" to={href("/")}><strong>VS</strong> {team?.team_name ?? "CHOOSE OPPONENT"} · {activeMap ? mapLabel(activeMap) : "MAP"}<span aria-hidden="true">⌄</span></Link>}
       </header>
       <main className="oh-main" id="main-content">
-        {catalog === "loading" && <StateMessage title="Loading scouting data" message="Reading the local export…" />}
+        {catalog === "loading" && <StateMessage title="Loading scouting data" message="Reading the opponent list…" />}
         {catalog === "error" && <StateMessage title="Export unavailable" message="Could not load the exported opponent catalogue." error onRetry={() => setRetry((value) => value + 1)} />}
         {catalog === "ready" && teams.length === 0 && !isMethod && <StateMessage title="No profiles exported" message="Create a local export, then reload this page." />}
         {catalog === "ready" && (teams.length > 0 || isMethod) && <Outlet />}
       </main>
-      <footer className="oh-footer">Free, non-commercial fan project · Not endorsed by Riot Games, Cloud9, or GRID · <Link to={href("/method")}>How we tested this</Link></footer>
+      <footer className="oh-footer">
+        <p>Free, non-commercial fan project · Not endorsed by Riot Games, Cloud9, or GRID · <Link to={href("/method")}>How we tested this</Link></p>
+        <div className="oh-legal" role="note" aria-label="Legal notice">
+          <p>OpHunter was created under Riot Games’ “Legal Jibber Jabber” policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.</p>
+          <p>OpHunter isn’t endorsed by Riot Games and doesn’t reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. This project is not endorsed by Cloud9 or GRID either.</p>
+        </div>
+      </footer>
     </div>
   </DashboardContext.Provider>;
 }
@@ -220,7 +235,7 @@ function AgeChip({ date }: { date: string }) {
 }
 
 function LandingPage() {
-  const { teams, teamId, updateQuery, href } = useDashboard();
+  const { teams, maps, demo, demoReplays, demoReplaysComplete, teamId, updateQuery, href } = useDashboard();
   const options = useMemo(() => opponentOptions(teams), [teams]);
   const [remembered] = useState(readLastOpponent);
   const selectedId = teamId || (options.some((option) => option.teamId === remembered) ? remembered : "");
@@ -231,7 +246,8 @@ function LandingPage() {
     <section className="oh-landing-hero">
       <p className="oh-kicker">PRE-MATCH INTELLIGENCE · DEFENSE</p>
       <h1>Who are you facing?</h1>
-      <OpponentCombobox options={options} selected={selected} onChoose={choose} />
+      <OpponentCombobox demo={demo} options={options} selected={selected} onChoose={choose} />
+      {demo && <p className="oh-landing-note oh-demo-note"><strong>Public demo</strong> · {options.length > 3 ? `${options.length} teams` : options.map((option) => option.teamName).join(", ")} on {maps.length > 3 ? `${maps.length} maps` : maps.map(mapLabel).join(", ")}{demoReplaysComplete ? ", with the replay of every defensive round" : demoReplays && `, with a few round replays on ${demoReplays}`}. The full tool covers every team and map in your own copy of the data.</p>}
       {fromMemory && <p className="oh-landing-note">Last opponent you opened. Type or open the list to change it.</p>}
     </section>
     {selected && <section className="oh-map-picker" aria-labelledby="map-picker-title">
@@ -256,7 +272,7 @@ function LandingPage() {
   </div>;
 }
 
-function OpponentCombobox({ options, selected, onChoose }: { options: OpponentOption[]; selected?: OpponentOption; onChoose(option: OpponentOption): void }) {
+function OpponentCombobox({ demo, options, selected, onChoose }: { demo: boolean; options: OpponentOption[]; selected?: OpponentOption; onChoose(option: OpponentOption): void }) {
   const [query, setQuery] = useState(selected?.teamName ?? "");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -286,7 +302,7 @@ function OpponentCombobox({ options, selected, onChoose }: { options: OpponentOp
       {results.length ? <ul id="opponent-options" role="listbox" aria-label="Opponents">{results.map((option, index) =>
         <li id={`opponent-option-${index}`} key={option.teamId} role="option" aria-selected={option.teamId === selected?.teamId}
           className={index === activeIndex ? "is-active" : undefined} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => pick(option)}>
-          <span className="oh-combobox-name"><strong>{option.teamName}</strong><small>{option.maps.length} {option.maps.length === 1 ? "map" : "maps"} with data · best: {option.maps.slice(0, 3).map((item) => mapLabel(item.map_name)).join(", ")}</small></span>
+          <span className="oh-combobox-name"><strong>{option.teamName}</strong><small>{option.maps.length} {option.maps.length === 1 ? "map" : "maps"} {demo ? "in the demo" : "with data"} · best: {option.maps.slice(0, 3).map((item) => mapLabel(item.map_name)).join(", ")}</small></span>
           {option.lastDate && <span className="oh-combobox-date">Last match {formatDate(option.lastDate)} <AgeChip date={option.lastDate} /></span>}
         </li>)}</ul>
         : <p className="oh-combobox-empty">No opponent matches “{query.trim()}”. Check the spelling or clear the field to see the full list.</p>}
@@ -295,10 +311,10 @@ function OpponentCombobox({ options, selected, onChoose }: { options: OpponentOp
 }
 
 function ProfileGate({ children }: { children: (selected: SelectedProfile, map: MapDocument) => ReactNode }) {
-  const { teamId, profileState, updateQueries } = useDashboard();
+  const { team, teamId, profileState, updateQueries } = useDashboard();
   if (!teamId) return <StateMessage title="Choose an opponent" message="Select a team and map from the briefing selector to load a coach-ready scouting profile." />;
   if (profileState.kind === "idle" || profileState.kind === "loading") return <StateMessage title="Loading profile" message="Preparing the opponent read and its round sample…" />;
-  if (profileState.kind === "empty" || profileState.kind === "error") return <section className="oh-state" role={profileState.kind === "error" ? "alert" : undefined}><p className="oh-kicker">SCOUTING DATA</p><h1>No data for this selection</h1><p>{profileState.message}</p><button className="oh-button" type="button" onClick={() => updateQueries({ roster: "", period: "", patch: "" })}>Reset filters</button></section>;
+  if (profileState.kind === "empty" || profileState.kind === "error") return <section className="oh-state" role={profileState.kind === "error" ? "alert" : undefined}><p className="oh-kicker">SCOUTING DATA</p><h1>No data for this selection</h1><p>{profileState.message}</p>{team ? <button className="oh-button" type="button" onClick={() => updateQueries({ roster: "", period: "", patch: "" })}>Reset filters</button> : <Link className="oh-button" to="/">Choose another opponent</Link>}</section>;
   return <>{children(profileState.selected, profileState.map)}</>;
 }
 
@@ -876,7 +892,7 @@ function FirstContactPage() {
 }
 
 function EconomyPage() {
-  const { search, updateQuery, openRound, href } = useDashboard();
+  const { demo, search, updateQuery, openRound, href } = useDashboard();
   const selectedRound = search.get("round") ?? "";
   return <ProfileGate>{(selected) => {
     const { profile, evidence } = selected.combination;
@@ -893,7 +909,7 @@ function EconomyPage() {
           const isSelected = replayRoundKey(row.game_id, row.number) === selectedRound;
           return <button key={`${row.game_id}-${row.number}`} type="button" className={`oh-economy-cell${row.carrier ? " has-op" : deduction ? " is-deduction" : ""}${isSelected ? " is-selected" : ""}`} aria-label={`Round ${row.number}, ${row.carrier ? `Operator carried by ${row.carrier}` : deduction ? "could afford Operator deduction" : "no Operator"}`} onClick={() => updateQuery("round", replayRoundKey(row.game_id, row.number))}><span>{({ pistol: "P", eco: "E", force: "F", full: "B" } as Record<string, string>)[row.round_type] ?? "?"}</span></button>;
         })}</div></div>)}</div></section>
-        {selectedRow ? <section className="oh-round-detail"><p className="oh-kicker">ROUND {selectedRow.number} · {selectedRow.date}</p>{selectedRow.carrier ? <p>{selectedRow.carrier} ({selectedRow.agent ?? "agent n/a"}) · {selectedRow.opening_zone ?? "No opening position"} · {resultLabels[selectedRow.first_kill ?? ""] ?? "No first-kill result"}</p> : afford.has(rowIndices.get(selectedRound) ?? -1) ? <p><strong>DEDUCTION</strong> · The usual carrier could afford an Op and the team did not carry one.</p> : <p>No Operator on the team this round.</p>}<button className="oh-button" type="button" disabled={!replayKeys.has(selectedRound)} onClick={() => openRound(selectedRow)}>{replayKeys.has(selectedRound) ? "Watch the round" : "Replay not in this export"}</button></section> : <p className="oh-muted">Select a round to inspect its data.</p>}</section>
+        {selectedRow ? <section className="oh-round-detail"><p className="oh-kicker">ROUND {selectedRow.number} · {selectedRow.date}</p>{selectedRow.carrier ? <p>{selectedRow.carrier} ({selectedRow.agent ?? "agent n/a"}) · {selectedRow.opening_zone ?? "No opening position"} · {resultLabels[selectedRow.first_kill ?? ""] ?? "No first-kill result"}</p> : afford.has(rowIndices.get(selectedRound) ?? -1) ? <p><strong>DEDUCTION</strong> · The usual carrier could afford an Op and the team did not carry one.</p> : <p>No Operator on the team this round.</p>}<button className="oh-button" type="button" disabled={!replayKeys.has(selectedRound)} onClick={() => openRound(selectedRow)}>{replayKeys.has(selectedRound) ? "Watch the round" : demo ? "Replay not in the demo" : "Replay not in this export"}</button></section> : <p className="oh-muted">Select a round to inspect its data.</p>}</section>
           <aside className="oh-economy-sidebar"><section className="oh-panel"><p className="oh-kicker">PRESENCE BY BUY</p><h2>Operator rounds</h2>{profile.economy.by_round_type.map((item) => <div className="oh-econ-share" key={item.name}><span>{item.name}</span><b>{item.share.count}/{item.share.total}</b><ShareBar share={item.share} color="gold" /><small>{item.share.matches} matches · <SampleBadge level={item.share.level} /></small></div>)}</section>
             <section className="oh-panel"><p className="oh-kicker">BETWEEN ROUNDS</p><Figure label="Ends the round with an Op" share={profile.economy.ends_with_operator} href={shareEvidenceHref(profile.economy.ends_with_operator, href)} /><Figure label="Still has it next round" share={profile.economy.has_it_next_round} href={shareEvidenceHref(profile.economy.has_it_next_round, href)} /><h3>ORIGIN · DEDUCTION</h3>{profile.economy.origin_deduction.map((item) => <Figure key={item.name} label={`DEDUCTION · ${item.name}`} share={item.share} href={shareEvidenceHref(item.share, href)} />)}</section>
             {profile.economy.could_afford_not_carried_deduction && <DeductionNote share={profile.economy.could_afford_not_carried_deduction}>Could afford it, skipped it: {profile.economy.could_afford_not_carried_deduction.count}/{profile.economy.could_afford_not_carried_deduction.total}. The usual carrier could afford an Op, by the export's criterion, and the team did not carry one.</DeductionNote>}
@@ -909,7 +925,7 @@ function groupRowsByMap(rows: RoundRow[]): Array<{ gameId: string; date: string;
 }
 
 function RoundsPage() {
-  const { search, updateQuery, openRound } = useDashboard();
+  const { search, demo, updateQuery, updateQueries, openRound } = useDashboard();
   const pattern = search.get("pattern") ?? "";
   const view = search.get("view") ?? "matches";
   const roundKey = search.get("round") ?? "";
@@ -925,23 +941,31 @@ function RoundsPage() {
     const shown = view === "exceptions" ? exceptions : matches;
     const selectedEntry = rowEntries.find((item) => replayRoundKey(item.row.game_id, item.row.number) === roundKey);
     const replayKeys = replayRoundKeys(combination);
+    // The rows of the active tab go first, so the shortcuts match the list beside them.
+    const withReplay = [...shown, ...(view === "exceptions" ? matches : exceptions)].filter((item) => replayKeys.has(replayRoundKey(item.row.game_id, item.row.number)));
+    const partialReplays = withReplay.length < rowEntries.length;
+    // Rounds of this map with a replay, offered when none of the listed ones has it.
+    const elsewhere = withReplay.length ? [] : selected.document.rows.filter((row) => replayKeys.has(replayRoundKey(row.game_id, row.number))).map((row) => ({ row, matched: true }));
     const share = evidence?.share;
     const operatorOutcome: "operator_kill" | "carrier_dies_first" | "other" | undefined = pattern === "first_kill.operator_kill" ? "operator_kill" : pattern === "first_kill.carrier_dies_first" ? "carrier_dies_first" : pattern === "first_kill.other" ? "other" : undefined;
     const zone = combination.profile.opening[0]?.zones.find((item) => item.share.pattern === pattern);
     const patternMetric: RecencyMetric | undefined = operatorOutcome
       ? { kind: "first-kill" as const, outcome: operatorOutcome, share: combination.profile.first_kill[operatorOutcome] }
       : zone ? { kind: "opening" as const, zone: zone.name, share: zone.share } : undefined;
-    return <div className="oh-page"><PageHeader number="05 · EVIDENCE" title="THE ROUNDS BEHIND THE CALL" subtitle="Every pattern is grounded in rounds. Select one to inspect the replay when it is included in this export." /><ProfileSampleLine profile={combination.profile} />
+    return <div className="oh-page"><PageHeader number="05 · EVIDENCE" title="THE ROUNDS BEHIND THE CALL" subtitle={demo && partialReplays && withReplay.length ? "Every pattern is grounded in rounds. The public demo has the replay of a few of them, marked in the list." : "Every pattern is grounded in rounds. Select one to inspect its data and, when it is included, its replay."} /><ProfileSampleLine profile={combination.profile} />
       <div className="oh-evidence-heading"><div><span>Pattern</span><strong>{evidence?.label ?? (pattern ? pattern : "All defensive rounds")}</strong>{share && <b>{share.count}/{share.total}</b>}{patternMetric && <MapByMap compact rows={combinationRows(selected.document.rows, combination.evidence["header.operator_rounds"])} metric={patternMetric} />}</div><SegmentedControl label="Evidence rows" value={view} options={[{ value: "matches", label: `Matches ${matches.length}` }, { value: "exceptions", label: `Exceptions ${exceptions.length}` }]} onChange={(value) => updateQuery("view", value)} /></div>
       {pattern && !evidence && <p className="oh-empty-copy">This pattern is not present in the current export.</p>}
-      <div className="oh-rounds-layout"><div className="oh-table-scroll"><table className="oh-table oh-rounds-table"><thead><tr><th>Round</th><th>Buy</th><th>Op opens</th><th>First kill</th><th>Result</th></tr></thead><tbody>{shown.map(({ row, matched }) => { const key = replayRoundKey(row.game_id, row.number); const active = key === roundKey; return <tr key={key} className={`${row.won ? "is-won" : "is-lost"}${active ? " is-selected" : ""}`} onClick={() => openRound(row, pattern || undefined)}><td><button type="button" className="oh-row-button" aria-current={active ? "true" : undefined} onClick={(event) => { event.stopPropagation(); openRound(row, pattern || undefined); }}>R{row.number} · {row.date} · vs {row.rival}</button></td><td>{row.round_type}</td><td><span className={matched ? "oh-pattern-chip is-match" : "oh-pattern-chip"}>{row.opening_zone ?? "—"}</span></td><td>{resultLabels[row.first_kill ?? ""] ?? "—"}</td><td>{row.won ? "Won" : "Lost"}</td></tr>; })}</tbody></table>{shown.length === 0 && <p className="oh-empty-copy">No {view} rounds for this pattern.</p>}</div>
-        <RoundReplay selected={selectedEntry} map={map} hasReplay={Boolean(selectedEntry && replayKeys.has(replayRoundKey(selectedEntry.row.game_id, selectedEntry.row.number)))} /></div>
+      <div className="oh-rounds-layout"><div className="oh-table-scroll"><table className="oh-table oh-rounds-table"><thead><tr><th>Round</th><th>Buy</th><th>Op opens</th><th>First kill</th><th>Result</th></tr></thead><tbody>{shown.map(({ row, matched }) => { const key = replayRoundKey(row.game_id, row.number); const active = key === roundKey; return <tr key={key} className={`${row.won ? "is-won" : "is-lost"}${active ? " is-selected" : ""}`} onClick={() => openRound(row, pattern || undefined)}><td><button type="button" className="oh-row-button" aria-current={active ? "true" : undefined} onClick={(event) => { event.stopPropagation(); openRound(row, pattern || undefined); }}>R{row.number} · {row.date} · vs {row.rival}</button>{partialReplays && replayKeys.has(key) && <span className="oh-replay-chip">Replay</span>}</td><td>{row.round_type}</td><td><span className={matched ? "oh-pattern-chip is-match" : "oh-pattern-chip"}>{row.opening_zone ?? "—"}</span></td><td>{resultLabels[row.first_kill ?? ""] ?? "—"}</td><td>{row.won ? "Won" : "Lost"}</td></tr>; })}</tbody></table>{shown.length === 0 && <p className="oh-empty-copy">No {view} rounds for this pattern.</p>}</div>
+        <RoundReplay selected={selectedEntry} map={map} available={demo || partialReplays ? withReplay : []} complete={!partialReplays} elsewhere={elsewhere} onOpen={(row) => openRound(row, pattern || undefined)} onOpenElsewhere={(row) => updateQueries({ pattern: "", view: "", round: replayRoundKey(row.game_id, row.number) })} hasReplay={Boolean(selectedEntry && replayKeys.has(replayRoundKey(selectedEntry.row.game_id, selectedEntry.row.number)))} /></div>
     </div>;
   }}</ProfileGate>;
 }
 
-function RoundReplay({ selected, map, hasReplay }: { selected?: { row: RoundRow; matched: boolean }; map: MapDocument; hasReplay: boolean }) {
-  const { source, teamId, mapName, profileFilters } = useDashboard();
+/** The list marks every round with a replay; the buttons beside it are only a shortcut. */
+const MAX_REPLAY_BUTTONS = 6;
+
+function RoundReplay({ selected, map, hasReplay, available, complete, elsewhere, onOpen, onOpenElsewhere }: { selected?: { row: RoundRow; matched: boolean }; map: MapDocument; hasReplay: boolean; available: Array<{ row: RoundRow; matched: boolean }>; complete: boolean; elsewhere: Array<{ row: RoundRow; matched: boolean }>; onOpen(row: RoundRow): void; onOpenElsewhere(row: RoundRow): void }) {
+  const { demo, demoReplays, source, teamId, mapName, profileFilters } = useDashboard();
   const [replay, setReplay] = useState<Replay | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "missing" | "error">("idle");
   const roundKey = selected ? replayRoundKey(selected.row.game_id, selected.row.number) : "";
@@ -956,7 +980,11 @@ function RoundReplay({ selected, map, hasReplay }: { selected?: { row: RoundRow;
     });
     return () => { active = false; };
   }, [hasReplay, mapName, profileFilters, roundKey, selected, source, teamId]);
-  return <aside className="oh-replay-card"><p className="oh-kicker">2D REPLAY</p>{selected ? <><h2>R{selected.row.number} · VS {selected.row.rival}</h2><span className={`oh-pattern-pill${selected.matched ? " is-match" : ""}`}>{selected.matched ? "Fits the pattern" : "Exception"}</span>{state === "loading" && <p role="status">Loading replay…</p>}{state === "missing" && <p>Replay not in this export.</p>}{state === "error" && <p role="alert">Could not load this replay.</p>}{replay && <DashboardReplayPlayer map={map} replay={replay} />}</> : <p>Select a round to view its replay. Replay availability is limited to the exported sample.</p>}</aside>;
+  const listed = available.length ? available : elsewhere;
+  const open = available.length ? onOpen : onOpenElsewhere;
+  // With a replay in every row, a long list needs no shortcuts.
+  const examples = listed.length > 0 && !(complete && listed.length > MAX_REPLAY_BUTTONS) && <div className="oh-replay-examples"><p>{listed.length > MAX_REPLAY_BUTTONS ? "Some rounds with a replay:" : available.length ? "Rounds here with a replay:" : "Other rounds on this map with a replay:"}</p>{listed.slice(0, MAX_REPLAY_BUTTONS).map(({ row, matched }) => <button className="oh-button" type="button" key={replayRoundKey(row.game_id, row.number)} onClick={() => open(row)}>R{row.number} vs {row.rival}{available.length > 1 && available.some((item) => item.matched !== matched) ? ` · ${matched ? "fits" : "exception"}` : ""}</button>)}</div>;
+  return <aside className="oh-replay-card"><p className="oh-kicker">2D REPLAY</p>{selected ? <><h2>R{selected.row.number} · VS {selected.row.rival}</h2><span className={`oh-pattern-pill${selected.matched ? " is-match" : ""}`}>{selected.matched ? "Fits the pattern" : "Exception"}</span>{state === "loading" && <p role="status">Loading replay…</p>}{state === "missing" && <><p>{demo ? `This replay is not part of the public demo${demoReplays && !listed.length ? `, which has a few on ${demoReplays}` : ""}. The full tool has one for every defensive round.` : "Replay not in this export."}</p>{examples}</>}{state === "error" && <p role="alert">Could not load this replay.</p>}{replay && <DashboardReplayPlayer map={map} replay={replay} />}</> : <><p>{demo && !available.length ? `The public demo has no replays for these rounds${demoReplays && !elsewhere.length ? `; it has a few on ${demoReplays}` : ""}. The full tool has one for every defensive round.` : `Select a round to view its replay.${complete ? "" : " Only the rounds marked “Replay” have one."}`}</p>{examples}</>}</aside>;
 }
 
 function IGLSheetPage() {

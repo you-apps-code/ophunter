@@ -21,6 +21,8 @@ export interface Share {
 export interface Manifest {
   schema_version: number;
   mode: "full" | "demo";
+  /** Public demo only: how many round replays it has on each map. */
+  demo_replays?: Record<string, number>;
   maps: Record<string, { path: string; last_date: string }>;
   combinations: string[];
   filters: { roster: RosterFilter[]; period: PeriodFilter[]; patch: PatchFilter[] };

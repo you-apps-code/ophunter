@@ -87,4 +87,9 @@ describe("static data source", () => {
     const failingSource = createDataSource(async () => new Response("unavailable", { status: 503 }));
     await expect(failingSource.getManifest()).rejects.toBeInstanceOf(DataRequestError);
   });
+
+  it("treats the index page a static host returns for unknown paths as missing data", async () => {
+    const source = createDataSource(vi.fn<typeof fetch>().mockImplementation(async () => new Response("<!doctype html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } })));
+    await expect(source.getManifest()).rejects.toBeInstanceOf(MissingDataError);
+  });
 });

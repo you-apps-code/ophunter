@@ -1,7 +1,7 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import react from "@vitejs/plugin-react";
-import type { Plugin } from "vite";
+import type { Plugin, ResolvedConfig } from "vite";
 import { defineConfig } from "vitest/config";
 
 const root = process.cwd();
@@ -126,8 +126,31 @@ function rejectFullDataInPublic(): Plugin {
   };
 }
 
+/** `pnpm build:demo` only: adds the allowlisted demo export to a site written in the ignored cache folder. */
+function demoData(): Plugin {
+  const demoDir = resolve(cacheDir, "export/demo");
+  let config: ResolvedConfig;
+  return {
+    name: "ophunter-demo-data",
+    apply: (_config, { command, mode }) => command === "build" && mode === "demo",
+    configResolved(resolved) { config = resolved; },
+    buildStart() {
+      const manifestPath = resolve(demoDir, "manifest.json");
+      if (!existsSync(manifestPath)) throw new Error("No demo export. Run `ophunter export --demo --allowlist FILE` first.");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { mode?: string };
+      if (manifest.mode !== "demo") throw new Error("Only an allowlisted demo export can be part of a public site.");
+      const outDir = resolve(config.root, config.build.outDir);
+      if (!outDir.startsWith(`${cacheDir}${sep}`)) throw new Error("The demo site must be written inside the ignored cache folder.");
+    },
+    // Not closeBundle: that one also runs after a refused build.
+    writeBundle() {
+      cpSync(demoDir, resolve(config.root, config.build.outDir, "data"), { recursive: true });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [localExportFiles(), localCoachNotes(), react(), rejectFullDataInPublic()],
+  plugins: [localExportFiles(), localCoachNotes(), react(), rejectFullDataInPublic(), demoData()],
   test: {
     environment: "node",
     restoreMocks: true,

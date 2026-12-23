@@ -64,6 +64,11 @@ node_modules/
 coverage/
 web/public/data/
 
+# --- Firebase: the upload cache lists the exported data files ---
+.firebase/
+.firebaserc
+firebase-debug*.log
+
 # --- OS ---
 .DS_Store
 Thumbs.db

@@ -16,6 +16,8 @@ body { overflow-x: hidden; }
 .oh-versus > span { color: var(--oh-faint); font-size: 17px; }
 .oh-main { width: min(100%, 1424px); flex: 1; margin: 0 auto; padding: 10px 32px 38px; }
 .oh-footer { padding: 12px 20px 20px; color: var(--oh-faint); font-size: 11px; text-align: center; }
+.oh-footer p { margin: 0; }
+.oh-legal { display: grid; gap: 4px; max-width: 980px; margin: 10px auto 0; line-height: 1.5; }
 .oh-page { min-width: 0; animation: oh-enter .18s ease both; }
 .oh-kicker { margin: 0 0 9px; color: var(--oh-op-soft); font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .oh-page-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin: 16px 0 24px; }
@@ -45,6 +47,8 @@ body { overflow-x: hidden; }
 .oh-landing-hero { position: relative; z-index: 2; padding: 32px 36px; border-radius: 32px; background: var(--oh-card-main); }
 .oh-landing-hero h1 { margin: 0 0 22px; font: 64px/1 "Anton", Impact, sans-serif; text-transform: uppercase; }
 .oh-landing-note { margin: 10px 0 0; color: var(--oh-muted); font-size: 13px; }
+.oh-demo-note { max-width: 720px; line-height: 1.5; }
+.oh-demo-note strong { color: var(--oh-op-soft); }
 .oh-combobox { position: relative; max-width: 760px; }
 .oh-combobox-icon { position: absolute; top: 21px; left: 22px; width: 22px; height: 22px; fill: none; stroke: var(--oh-muted); stroke-width: 2; pointer-events: none; }
 .oh-combobox input { width: 100%; height: 64px; padding: 0 76px 0 58px; border: 2px solid var(--oh-op); border-radius: 18px; background: var(--oh-bg); color: var(--oh-text); font: inherit; font-size: 20px; font-weight: 600; }
@@ -297,6 +301,9 @@ body { overflow-x: hidden; }
 .oh-pattern-chip, .oh-pattern-pill { display: inline-block; padding: 5px 8px; border-radius: 10px; background: var(--oh-line); color: var(--oh-muted); font-size: 11px; }
 .oh-pattern-chip.is-match, .oh-pattern-pill.is-match { background: #3A1E2C; color: var(--oh-op-soft); }
 .oh-replay-card { padding: 18px; }
+.oh-replay-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 14px; }
+.oh-replay-examples p { flex-basis: 100%; margin: 0; color: var(--oh-muted); font-size: 13px; }
+.oh-replay-chip { display: inline-block; margin-left: 8px; padding: 2px 8px; border: 1px solid var(--oh-op-soft); border-radius: 999px; color: var(--oh-op-soft); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .oh-replay-card > h2 { margin: 0 0 9px; font: 38px/1 "Anton", Impact, sans-serif; text-transform: uppercase; }
 .oh-replay-player { margin-top: 15px; }
 .oh-replay-player .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
