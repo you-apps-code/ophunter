@@ -599,7 +599,7 @@ function MethodPage() {
   return <div className="oh-page oh-method-page">
     <PageHeader number="METHOD" title="How we tested this" subtitle="A straightforward check on whether a past reading helps with later Operator rounds." />
     <section className="oh-method-intro" aria-label="How the test works">
-      <p>For each team, earlier matches make the reading; later matches test it. We compare that later-round result with a reference built from other teams’ histories.</p>
+      <p>For each team, earlier matches make the reading; later matches test it. We compare that later-round result with a simple reference: one of the five players at random for the carrier, and other teams’ histories for the rest.</p>
       <p>{minimumRounds !== undefined ? `The test needs at least ${minimumRounds} Operator rounds to form a reading.` : "The reliability export includes the test's minimum-round requirement when available."} {thresholds} The sample size and the reliability result are separate.</p>
       <p className="oh-method-labels"><strong>Tends to repeat</strong> means a consistent improvement on the reference; <strong>History only</strong> means improvement was not demonstrated, not that the pattern is false; <strong>Not enough teams to test</strong> means too few teams; <strong>Not tested</strong> means no test was run or included. Percentages compare the reading with its reference; where there is no percentage, the result says whether a consistent improvement was demonstrated.</p>
     </section>
